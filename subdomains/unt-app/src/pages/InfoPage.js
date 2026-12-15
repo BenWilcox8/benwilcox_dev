@@ -343,7 +343,7 @@ const InfoPage = () => {
 
         <h3 id="former-professors">Former Professors</h3>
         <p className="indent">
-          facultyinfo.unt.edu only lists the professors who are at UNT now. When a professor leaves, their profile and all the classes they taught leave with them. To keep these classes, I save each scrape of facultyinfo.unt.edu since June 2025 and combine all of them. A professor who is not in the newest scrape is a "former professor." Their classes come from the newest scrape that lists them. This adds about 880 former professors and 18,900 Course Offerings. The{' '}
+          facultyinfo.unt.edu only lists the professors who are at UNT now. When a professor leaves, their profile and all the classes they taught leave with them. To keep these classes, I save each scrape of facultyinfo.unt.edu since June 2025 and combine all of them. A professor who is not in the newest scrape is a "former professor." Their classes come from the newest scrape that lists them. This adds about 920 former professors and 23,500 Course Offerings. The{' '}
           <a href="#include-former-professors">Include Former Professors</a> setting hides them.
         </p>
         <div className="indent">
@@ -365,13 +365,13 @@ const InfoPage = () => {
           <li>
             <a href="https://github.com/BenWilcox8/benwilcox_dev/blob/main/subdomains/unt-app/creating_data/faculty.csv" target="_blank" rel="noopener noreferrer">
               faculty.csv
-            </a> (3,922 Entries)
-            <p className="indent">Contains information about 3,922 current and former UNT faculty members including their Name, Unique ID, Faculty Profile Link, other department information, and whether they are a former professor.</p>
+            </a> (3,965 Entries)
+            <p className="indent">Contains information about 3,965 current and former UNT faculty members including their Name, Unique ID, Faculty Profile Link, other department information, and whether they are a former professor.</p>
           </li>
           <li>
             <a href="https://github.com/BenWilcox8/benwilcox_dev/blob/main/subdomains/unt-app/creating_data/all_offerings.csv" target="_blank" rel="noopener noreferrer">
               all_offerings.csv
-            </a> (204,118 Entries)
+            </a> (210,838 Entries)
             <p className="indent">Contains information about every course that has ever been taught by a professor in faculty.csv. This includes the Course's Name + Code, the semester it was taught, and the ID of the all_catalog.csv entry that it is paired with (among other information).</p>
           </li>
           <li>
