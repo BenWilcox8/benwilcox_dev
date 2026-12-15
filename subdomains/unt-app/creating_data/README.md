@@ -109,7 +109,7 @@ The merge uses these rules:
 * Old sections of a current professor that the newest scrape no longer shows are not kept.
 * If an old snapshot gives a section to a former professor and the newest snapshot gives it to another professor, both rows stay.
 
-The 4 snapshots of June 2025, February 2026, March 2026, and August 2026 give 883 former professors and 18,909 of their sections.
+The 5 snapshots of June 2025, February 2026, March 2026, August 2026, and December 2026 give 915 former professors and 23,535 of their sections.
 Step 5 pairs these sections to Catalog Listings with the same logic as all other sections.
 On the website, the "Include Former Professors" setting shows or hides these sections.
 In Course Display 2, the name of a former professor has a line through it and has no link, because the profile page no longer exists.
