@@ -1,17 +1,21 @@
-import { HeaderSection } from './components/HeaderSection'
-import { TimelinePage } from './components/TimelinePage'
-import { profileContent } from './content/profile'
-import { KeyboardNavProvider } from './features/keyboard/KeyboardNavProvider'
+import { placeholderContent } from './content/placeholder'
 
+// The portfolio (components/, content/profile.ts, content/projects.ts,
+// features/keyboard) is kept but not rendered until the redesign.
 function App() {
   return (
-    <KeyboardNavProvider>
-      <div className="app-shell">
-        <span className="fat-cursor" aria-hidden="true" />
-        <HeaderSection profile={profileContent} />
-        <TimelinePage />
-      </div>
-    </KeyboardNavProvider>
+    <main className="placeholder">
+      <h1>{placeholderContent.name}</h1>
+      <nav aria-label="Sites">
+        <ul>
+          {placeholderContent.links.map((link) => (
+            <li key={link.label}>
+              <a href={link.href}>{link.label}</a>
+            </li>
+          ))}
+        </ul>
+      </nav>
+    </main>
   )
 }
 

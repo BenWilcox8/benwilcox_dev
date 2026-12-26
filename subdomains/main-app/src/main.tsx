@@ -1,6 +1,5 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import 'react-noise/css'
 import App from './App'
 import './styles/global.css'
 

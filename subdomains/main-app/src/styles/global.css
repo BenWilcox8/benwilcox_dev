@@ -491,3 +491,25 @@ a {
     display: none;
   }
 }
+
+.placeholder {
+  width: min(40rem, 100% - 2rem);
+  margin: 0 auto;
+  padding: 4rem 0;
+}
+
+.placeholder h1 {
+  margin: 0 0 1.5rem;
+  font-size: 1.5rem;
+  font-weight: 700;
+}
+
+.placeholder ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.placeholder li + li {
+  margin-top: 0.5rem;
+}

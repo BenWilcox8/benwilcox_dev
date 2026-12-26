@@ -1,6 +1,7 @@
-# Ben Wilcox Portfolio (main-app)
+# Ben Wilcox homepage (main-app)
 
-Single-page TypeScript React portfolio with a text-first visual style, alternating timeline layout, and modular project sections.
+The benwilcox.dev homepage: a plain placeholder with the owner's name and links to the words, UNT courses and pictures sites, until a redesign.
+The earlier timeline portfolio (`src/components/`, `src/content/profile.ts`, `src/content/projects.ts`) is still in the tree but not rendered.
 
 ## Scripts
 
@@ -9,14 +10,8 @@ Single-page TypeScript React portfolio with a text-first visual style, alternati
 - `npm run preview` - Preview production bundle locally.
 - `npm run lint` - Run ESLint checks.
 - `npm run typecheck` - Run strict TypeScript checks.
+- `npm run test` - Run the unit tests (vitest).
 
 ## Content Editing
 
-- Update intro/header content in `src/content/profile.ts`.
-- Update timeline projects in `src/content/projects.ts`.
-- Add new timeline sections by extending the typed `Project` model in `src/types/portfolio.ts`.
-
-## Architecture Notes
-
-- `src/features/keyboard/KeyboardNavProvider.tsx` contains a typed keyboard navigation scaffold prepared for future Vim-style keybindings.
-- Timeline rendering is driven by data, so project additions should not require changes to the core layout components.
+- Update the name and links in `src/content/placeholder.ts`.
