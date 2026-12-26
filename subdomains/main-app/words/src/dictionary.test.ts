@@ -150,6 +150,25 @@ describe('lookup', () => {
     expect(store.size).toBe(0)
   })
 
+  // Source: review finding - the base form's own Datamuse request counts too.
+  test('an answer made after the base form Datamuse request failed is not kept', async () => {
+    const store = new Map<string, Definition | null>()
+    const dict = createLookup({
+      fetch: ((url: string) => {
+        const ok = (b: unknown) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(b) })
+        if (url.includes('sp=scrutinised')) return ok(fx('dm-scrutinised'))
+        if (url.includes('datamuse')) return Promise.reject(new Error('offline'))
+        return ok(fx('fd-scrutinised'))
+      }) as unknown as typeof fetch,
+      cache: { get: (w) => Promise.resolve(store.get(w)), set: (w, d) => (store.set(w, d), Promise.resolve()) },
+      now: () => 0,
+      sleep: () => Promise.resolve(),
+    })
+    const d = await dict.lookup('scrutinised')
+    expect(d?.baseOf).toBe('scrutinise')
+    expect(store.size).toBe(0)
+  })
+
   test('sends Free Dictionary at most one request a second', async () => {
     const h = harness({ 'sp=obsequious': fx('dm-obsequious'), 'entries/en/': fx('fd-obsequious') })
     await h.lookup('obsequious')

@@ -131,7 +131,7 @@ export function createLookup(deps: LookupDeps) {
     }
   }
 
-  async function fetchWord(word: string, emit: Listener): Promise<Definition | null> {
+  async function fetchWord(word: string, emit: Listener, run: { thin: boolean }): Promise<Definition | null> {
     const dmP = datamuse(word)
     const fdP = free(word).then(parseFree)
     // The first usable answer shows at once; the other merges in when it lands.
@@ -150,8 +150,9 @@ export function createLookup(deps: LookupDeps) {
       if (dm?.kind !== 'base') settle()
     })
     const [dmR, fdR] = await Promise.all([dmP, fdP])
+    if (datamuseFailed.has(word)) run.thin = true
     if (dmR.kind === 'base') {
-      const base = await fetchWord(dmR.base, emit)
+      const base = await fetchWord(dmR.base, emit, run)
       if (base) return { ...base, word, baseOf: dmR.base }
     }
     return mergeDefinitions(word, dmR, fdR)
@@ -165,12 +166,17 @@ export function createLookup(deps: LookupDeps) {
     let run = running.get(word)
     if (!run) {
       const r: Running = { promise: undefined as unknown as Promise<Definition | null>, listeners: new Set() }
-      r.promise = fetchWord(word, (d) => {
-        r.latest = d
-        for (const l of r.listeners) l(d)
-      }).then((d) => {
-        // An answer made without a failed Datamuse request is thinner than it should be, so it is shown but not kept.
-        if (d && !datamuseFailed.has(word)) void cacheSet(word, d)
+      const made = { thin: false }
+      r.promise = fetchWord(
+        word,
+        (d) => {
+          r.latest = d
+          for (const l of r.listeners) l(d)
+        },
+        made,
+      ).then((d) => {
+        // An answer made while any Datamuse request of this lookup failed, the base form's included, is shown but not kept.
+        if (d && !made.thin) void cacheSet(word, d)
         return d
       })
       running.set(word, r)
