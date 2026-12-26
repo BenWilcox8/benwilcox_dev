@@ -9,5 +9,5 @@ export default defineConfig({
       input: { main: resolve(import.meta.dirname, 'index.html'), words: resolve(import.meta.dirname, 'words/index.html') },
     },
   },
-  test: { include: ['words/src/**/*.test.ts'] },
+  test: { include: ['src/**/*.test.{ts,tsx}', 'words/src/**/*.test.ts'] },
 })
