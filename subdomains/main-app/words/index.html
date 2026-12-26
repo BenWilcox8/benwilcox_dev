@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#111111" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Words" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+    <title>Words</title>
+    <link rel="manifest" href="/words/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/words/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" href="/words/icon-192.png" />
+    <link rel="preload" href="/words/figtree-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preconnect" href="https://api.datamuse.com" crossorigin />
+    <link rel="preconnect" href="https://api.dictionaryapi.dev" crossorigin />
+  </head>
+  <body>
+    <header class="top">
+      <form id="form" role="search" autocomplete="off">
+        <input id="q" name="q" type="text" inputmode="text" enterkeyhint="search" placeholder="look up a word" aria-label="Look up a word" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" />
+      </form>
+      <div class="status"><span id="sync-state"></span><button id="sign" type="button"></button></div>
+    </header>
+    <main>
+      <ul id="sugg" aria-label="Suggestions" hidden></ul>
+      <ul id="hist" aria-label="History"></ul>
+      <p id="empty" class="muted" hidden>Words you look up appear here.</p>
+    </main>
+    <section id="def" aria-label="Definition" hidden></section>
+    <div id="toast" role="status" hidden></div>
+    <dialog id="signin">
+      <form id="signin-form" method="dialog">
+        <p>Sign in to keep your history on every device.</p>
+        <input id="email" name="email" type="email" autocomplete="username" placeholder="Email" aria-label="Email" autocapitalize="off" required />
+        <input id="password" name="password" type="password" autocomplete="current-password" placeholder="Password" aria-label="Password" required />
+        <p id="signin-error" class="danger" hidden></p>
+        <div class="actions"><button type="button" id="signin-cancel">Cancel</button><button type="submit" id="signin-go">Sign in</button></div>
+      </form>
+    </dialog>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

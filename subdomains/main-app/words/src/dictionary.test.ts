@@ -1,0 +1,129 @@
+import { readFileSync } from 'node:fs'
+import { describe, expect, test } from 'vitest'
+import { createLookup, mergeDefinitions, parseDatamuse, parseFree, type Definition } from './dictionary'
+
+// Responses saved from the live Datamuse and Free Dictionary APIs on 2026-12-26.
+const fx = (name: string): unknown => JSON.parse(readFileSync(`words/src/fixtures/${name}.json`, 'utf8'))
+
+describe('parseDatamuse', () => {
+  test('keeps parts of speech and sense labels, current sense first', () => {
+    const r = parseDatamuse('obsequious', fx('dm-obsequious'))
+    expect(r.kind).toBe('senses')
+    if (r.kind !== 'senses') return
+    expect(r.senses).toEqual([
+      { pos: 'adjective', text: 'Excessively eager and attentive to please or to obey instructions; fawning, subservient, servile.' },
+      { pos: 'adjective', label: 'archaic', text: "Obedient; compliant with someone else's orders or wishes." },
+      { pos: 'adjective', label: 'obsolete', text: 'Of or pertaining to obsequies, funereal.' },
+    ])
+  })
+
+  test('when only the base form is given (scrutinised) it asks to follow it', () => {
+    expect(parseDatamuse('scrutinised', fx('dm-scrutinised'))).toEqual({ kind: 'base', base: 'scrutinise' })
+  })
+
+  test('shows the bracketed sense when another spelling carries it (kopeck)', () => {
+    const r = parseDatamuse('kopeck', fx('dm-kopeck'))
+    expect(r).toEqual({ kind: 'senses', senses: [{ pos: 'noun', text: 'A Russian monetary unit equal to one hundredth of a ruble.' }] })
+  })
+
+  test('drops grammar-only labels but keeps sense labels', () => {
+    const r = parseDatamuse('ennui', [{ word: 'ennui', defs: ['n\t(uncountable) A feeling of listlessness.', 'n\t(archaic, uncountable) Boredom.', 'n\t(countable, informal) A bore.'] }])
+    expect(r).toEqual({
+      kind: 'senses',
+      senses: [
+        { pos: 'noun', text: 'A feeling of listlessness.' },
+        { pos: 'noun', label: 'archaic', text: 'Boredom.' },
+        { pos: 'noun', label: 'informal', text: 'A bore.' },
+      ],
+    })
+  })
+
+  test('a miss, or a different closest spelling, is none', () => {
+    expect(parseDatamuse('zzzxq', fx('dm-zzzxq'))).toEqual({ kind: 'none' })
+    expect(parseDatamuse('obsequiou', fx('dm-obsequious'))).toEqual({ kind: 'none' })
+  })
+})
+
+describe('parseFree', () => {
+  test('reads pronunciation, parts of speech and senses', () => {
+    const r = parseFree(fx('fd-obsequious'))
+    expect(r?.pron).toBe('/əbˈsiːkwi.əs/')
+    expect(r?.senses).toHaveLength(3)
+    expect(r?.senses[0]).toEqual({ pos: 'adjective', text: "Obedient; compliant with someone else's orders or wishes." })
+  })
+  test('the not-found answer is null', () => {
+    expect(parseFree(fx('fd-zzzxq'))).toBeNull()
+  })
+})
+
+describe('mergeDefinitions', () => {
+  test('uses Datamuse senses and labels and takes pronunciation from Free Dictionary', () => {
+    const d = mergeDefinitions('obsequious', parseDatamuse('obsequious', fx('dm-obsequious')), parseFree(fx('fd-obsequious')))
+    expect(d?.pron).toBe('/əbˈsiːkwi.əs/')
+    expect(d?.senses.map((s) => s.label)).toEqual([undefined, 'archaic', 'obsolete'])
+    expect(d?.senses[0].text).toMatch(/^Excessively eager/)
+  })
+  test('falls back to Free Dictionary alone, and to nothing when both miss', () => {
+    const d = mergeDefinitions('verst', { kind: 'none' }, parseFree(fx('fd-verst')))
+    expect(d?.senses.length).toBeGreaterThan(0)
+    expect(mergeDefinitions('zzzxq', { kind: 'none' }, null)).toBeNull()
+  })
+})
+
+function harness(routes: Record<string, unknown>) {
+  const calls: string[] = []
+  const times: number[] = []
+  let clock = 0
+  const fetchFn = (url: string) => {
+    calls.push(url)
+    times.push(clock)
+    const key = Object.keys(routes).find((k) => url.includes(k))
+    return Promise.resolve(key ? { ok: true, status: 200, json: () => Promise.resolve(routes[key]) } : { ok: false, status: 404, json: () => Promise.resolve({}) })
+  }
+  const store = new Map<string, Definition | null>()
+  const lookup = createLookup({
+    fetch: fetchFn as unknown as typeof fetch,
+    cache: { get: (w) => Promise.resolve(store.get(w)), set: (w, d) => (store.set(w, d), Promise.resolve()) },
+    now: () => clock,
+    sleep: (ms) => ((clock += ms), Promise.resolve()),
+  })
+  return { lookup, calls, times, store }
+}
+
+describe('lookup', () => {
+  test('fetches both dictionaries, merges them, caches, and a repeat touches no network', async () => {
+    const h = harness({ 'datamuse.com/words?sp=obsequious': fx('dm-obsequious'), 'entries/en/obsequious': fx('fd-obsequious') })
+    const seen: Definition[] = []
+    const d = await h.lookup('obsequious', (x) => seen.push(x))
+    expect(d?.pron).toBe('/əbˈsiːkwi.əs/')
+    expect(seen.length).toBeGreaterThanOrEqual(1)
+    expect(h.calls).toHaveLength(2)
+    await h.lookup('obsequious')
+    expect(h.calls).toHaveLength(2)
+  })
+
+  test('follows the base form Datamuse gives (scrutinised -> scrutinise)', async () => {
+    const h = harness({
+      'sp=scrutinised': fx('dm-scrutinised'),
+      'sp=scrutinise&': [{ word: 'scrutinise', defs: ['v\tTo examine closely. '] }],
+      'entries/en/scrutinised': fx('fd-scrutinised'),
+    })
+    const d = await h.lookup('scrutinised')
+    expect(d?.baseOf).toBe('scrutinise')
+    expect(d?.senses[0].text).toBe('To examine closely.')
+  })
+
+  test('sends Free Dictionary at most one request a second', async () => {
+    const h = harness({ 'sp=obsequious': fx('dm-obsequious'), 'entries/en/': fx('fd-obsequious') })
+    await h.lookup('obsequious')
+    await h.lookup('verst')
+    const free = h.calls.map((c, i) => [c, h.times[i]] as const).filter(([c]) => c.includes('entries/en'))
+    expect(free[1][1] - free[0][1]).toBeGreaterThanOrEqual(1000)
+  })
+
+  test('when both miss it resolves null and the miss is not cached', async () => {
+    const h = harness({})
+    expect(await h.lookup('zzzxq')).toBeNull()
+    expect(h.store.has('zzzxq')).toBe(false)
+  })
+})

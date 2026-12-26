@@ -1,0 +1,9 @@
+Word list (wordlist.txt)
+  Dictionary: "word-list" npm package by Sindre Sorhus, MIT License.
+  Frequency ranking: Peter Norvig, count_1w.txt (Google Web Trillion Word
+  Corpus counts), https://norvig.com/ngrams/ , MIT License.
+Typeface (figtree-*.woff2)
+  Figtree, Copyright 2022 The Figtree Project Authors
+  (https://github.com/erikdkennedy/figtree), SIL Open Font License 1.1.
+Definitions are fetched at run time from Datamuse (Wiktionary, CC BY-SA) and
+Free Dictionary API (Wiktionary, CC BY-SA).
