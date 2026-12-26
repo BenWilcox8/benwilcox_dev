@@ -119,40 +119,10 @@ async function start() {
     if (words[0]) prefetchTimer = window.setTimeout(() => void dictionary.prefetch(words[0]), 150)
   }
 
-  input.addEventListener('input', ask)
-  suggEl.addEventListener('pointerdown', (ev) => {
-    const w = (ev.target as HTMLElement).closest<HTMLElement>('button')?.dataset.word
-    if (w) void dictionary.prefetch(w)
-  })
-  suggEl.addEventListener('click', (ev) => {
-    const w = (ev.target as HTMLElement).closest<HTMLElement>('button')?.dataset.word
-    if (w) openWord(w)
-  })
-  $('form').addEventListener('submit', (ev) => {
-    ev.preventDefault()
-    const typed = input.value.trim().toLowerCase()
-    const w = shown[0] ?? typed
-    if (w) openWord(w)
-  })
-  if (new URLSearchParams(location.search).get('w') === null) input.focus()
-
-  const db = await getDb()
-  const hist = await createHistory(db)
-  state.history = hist
-  const auth = createAuth(cfg, (...a) => fetch(...a), localStorage)
-  const sync = createSync({ db, history: hist, remote: createRemote(cfg, auth, (...a) => fetch(...a)) })
-
-  const list = createList(histEl, hist, {
-    open: (w) => openWord(w),
-    remove: (w) => void removeWord(w),
-    prefetch: (w) => void dictionary.prefetch(w),
-  })
-  const refreshList = () => {
-    list.refresh()
-    $('empty').hidden = hist.size() > 0
-    worker.postMessage({ type: 'history', words: historyWords() })
-  }
-
+  // Opening a word needs no storage: it shows and looks up at once, and the history catches up when the store is open.
+  let refreshList = () => undefined as void
+  let setReady!: (r: { hist: History; sync: ReturnType<typeof createSync> }) => void
+  const store = new Promise<{ hist: History; sync: ReturnType<typeof createSync> }>((r) => (setReady = r))
   // The definition view: grows from the page with a view transition where Safari has one, else a short transform and fade.
   let current = ''
   let pushed = false
@@ -188,10 +158,12 @@ async function start() {
       paint(d)
       if (d) {
         const first = d.senses[0]
-        void hist.record(word, first ? first.text : '').catch(() => undefined).then(() => {
-          refreshList()
-          void sync.run().then(refreshList)
-        })
+        void store.then(({ hist, sync }) =>
+          hist.record(word, first ? first.text : '').catch(() => undefined).then(() => {
+            refreshList()
+            void sync.run().then(refreshList)
+          }),
+        )
       }
     })
   }
@@ -229,6 +201,40 @@ async function start() {
     if (w) openWord(w, true)
     else hide()
   })
+
+  input.addEventListener('input', ask)
+  suggEl.addEventListener('pointerdown', (ev) => {
+    const w = (ev.target as HTMLElement).closest<HTMLElement>('button')?.dataset.word
+    if (w) void dictionary.prefetch(w)
+  })
+  suggEl.addEventListener('click', (ev) => {
+    const w = (ev.target as HTMLElement).closest<HTMLElement>('button')?.dataset.word
+    if (w) openWord(w)
+  })
+  $('form').addEventListener('submit', (ev) => {
+    ev.preventDefault()
+    const typed = input.value.trim().toLowerCase()
+    const w = shown[0] ?? typed
+    if (w) openWord(w)
+  })
+  if (new URLSearchParams(location.search).get('w') === null) input.focus()
+
+  const db = await getDb()
+  const hist = await createHistory(db)
+  state.history = hist
+  const auth = createAuth(cfg, (...a) => fetch(...a), localStorage)
+  const sync = createSync({ db, history: hist, remote: createRemote(cfg, auth, (...a) => fetch(...a)) })
+
+  const list = createList(histEl, hist, {
+    open: (w) => openWord(w),
+    remove: (w) => void removeWord(w),
+    prefetch: (w) => void dictionary.prefetch(w),
+  })
+  refreshList = () => {
+    list.refresh()
+    $('empty').hidden = hist.size() > 0
+    worker.postMessage({ type: 'history', words: historyWords() })
+  }
 
   // Deleting shows Undo for five seconds.
   let undoTimer = 0
@@ -291,6 +297,7 @@ async function start() {
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && syncNow())
   window.addEventListener('online', syncNow)
 
+  setReady({ hist, sync })
   refreshList()
   const w = new URLSearchParams(location.search).get('w')
   if (w) openWord(w, true)

@@ -113,6 +113,43 @@ describe('lookup', () => {
     expect(d?.senses[0].text).toBe('To examine closely.')
   })
 
+  // Source: review finding - one dropped connection must not leave a word without Datamuse until reload.
+  test('a failed Datamuse request is asked again by the next open, and the thin answer is not what stays', async () => {
+    let dmCalls = 0
+    const store = new Map<string, Definition | null>()
+    const dict = createLookup({
+      fetch: ((url: string) => {
+        if (url.includes('datamuse')) {
+          dmCalls++
+          if (dmCalls === 1) return Promise.reject(new Error('offline'))
+          return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(fx('dm-obsequious')) })
+        }
+        return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({}) })
+      }) as unknown as typeof fetch,
+      cache: { get: (w) => Promise.resolve(store.get(w)), set: (w, d) => (store.set(w, d), Promise.resolve()) },
+      now: () => 0,
+      sleep: () => Promise.resolve(),
+    })
+    await dict.prefetch('obsequious')
+    expect(dmCalls).toBe(1)
+    const d = await dict.lookup('obsequious')
+    expect(dmCalls).toBe(2)
+    expect(d?.senses).toHaveLength(3)
+    expect(store.has('obsequious')).toBe(true)
+  })
+
+  test('an answer made while Datamuse failed is shown but not kept', async () => {
+    const store = new Map<string, Definition | null>()
+    const dict = createLookup({
+      fetch: ((url: string) => (url.includes('datamuse') ? Promise.reject(new Error('offline')) : Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(fx('fd-obsequious')) }))) as unknown as typeof fetch,
+      cache: { get: (w) => Promise.resolve(store.get(w)), set: (w, d) => (store.set(w, d), Promise.resolve()) },
+      now: () => 0,
+      sleep: () => Promise.resolve(),
+    })
+    expect((await dict.lookup('obsequious'))?.senses.length).toBeGreaterThan(0)
+    expect(store.size).toBe(0)
+  })
+
   test('sends Free Dictionary at most one request a second', async () => {
     const h = harness({ 'sp=obsequious': fx('dm-obsequious'), 'entries/en/': fx('fd-obsequious') })
     await h.lookup('obsequious')

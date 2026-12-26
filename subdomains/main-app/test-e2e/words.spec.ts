@@ -116,6 +116,18 @@ test('type, tap, read, return, see it in history, swipe it away, undo', async ({
   await expect(page.locator('#hist .row .w').first()).toHaveText('obsequious')
 })
 
+// Source: review finding - a tap while the history store is still opening must open the word.
+test('a tap opens the definition while IndexedDB is still hanging open', async ({ page }) => {
+  await page.addInitScript(() => {
+    indexedDB.open = () => new EventTarget() as unknown as IDBOpenDBRequest
+  })
+  await stubDictionaries(page)
+  await page.goto('/words/')
+  await page.locator('#q').pressSequentially('obseq')
+  await page.locator('#sugg button[data-word="obsequious"]').click()
+  await expect(page.locator('#def')).toContainText('Excessively eager and attentive to please')
+})
+
 test('a short or vertical drag does not delete', async ({ page }) => {
   await ready(page)
   await page.locator('#q').fill('verst')

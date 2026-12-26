@@ -83,6 +83,7 @@ export function createLookup(deps: LookupDeps) {
   const running = new Map<string, Running>()
   // Datamuse answers by word, kept for the page's life so a prefetch and the open after it share one request.
   const datamuseAnswers = new Map<string, Promise<DatamuseResult>>()
+  const datamuseFailed = new Set<string>()
 
   const getJson = async (url: string): Promise<unknown> => {
     try {
@@ -95,7 +96,14 @@ export function createLookup(deps: LookupDeps) {
   const datamuse = (w: string) => {
     let p = datamuseAnswers.get(w)
     if (!p) {
-      p = getJson(`https://api.datamuse.com/words?sp=${encodeURIComponent(w)}&md=d&max=3`).then((j) => parseDatamuse(w, j))
+      const q = p = getJson(`https://api.datamuse.com/words?sp=${encodeURIComponent(w)}&md=d&max=3`).then((j) => {
+        // A failed request is forgotten so the next prefetch or open asks again instead of keeping a thinner answer for good.
+        if (j === null) {
+          if (datamuseAnswers.get(w) === q) datamuseAnswers.delete(w)
+          datamuseFailed.add(w)
+        } else datamuseFailed.delete(w)
+        return parseDatamuse(w, j)
+      })
       datamuseAnswers.set(w, p)
     }
     return p
@@ -161,7 +169,8 @@ export function createLookup(deps: LookupDeps) {
         r.latest = d
         for (const l of r.listeners) l(d)
       }).then((d) => {
-        if (d) void cacheSet(word, d)
+        // An answer made without a failed Datamuse request is thinner than it should be, so it is shown but not kept.
+        if (d && !datamuseFailed.has(word)) void cacheSet(word, d)
         return d
       })
       running.set(word, r)
