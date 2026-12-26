@@ -1,6 +1,4 @@
 import 'fake-indexeddb/auto'
-import { readFileSync } from 'node:fs'
-import { initializeTestEnvironment } from '@firebase/rules-unit-testing'
 import { beforeAll, expect, test } from 'vitest'
 import { openDb } from '../words/src/db'
 import { createAuth, createRemote } from '../words/src/firebase'
@@ -8,7 +6,7 @@ import { createHistory } from '../words/src/history'
 import { createSync } from '../words/src/sync'
 
 // Runs the page's real REST client against the Firebase Auth and Firestore emulators,
-// loaded with the pictures site's firestore.rules (the project's only rule set).
+// loaded with the pictures site's firestore.rules (the project's only rule set) by firebase.json.
 // Run through `npm run test:emulator`, which starts the emulators.
 const cfg = { apiKey: 'fake-key', projectId: 'demo-words', emulator: { auth: 'localhost:9099', firestore: 'localhost:8080' } }
 const mem = () => {
@@ -29,7 +27,6 @@ async function phone(email: string) {
 }
 
 beforeAll(async () => {
-  await initializeTestEnvironment({ projectId: cfg.projectId, firestore: { rules: readFileSync('../pictures-app/firestore.rules', 'utf8'), host: 'localhost', port: 8080 } })
   await signUp('owner@example.com')
   await signUp('other@example.com')
 })
@@ -49,6 +46,18 @@ test('history written on one phone arrives on another, deletions included', asyn
   await a.sync.run()
   await b.sync.run()
   expect(b.history.page(0, 10).map((e) => e.word)).toEqual(['verst'])
+})
+
+// Source: review finding - an entry made offline and pushed late must still reach a phone that synced in between.
+test('a late push reaches a phone that synced after the change was made', async () => {
+  const a = await phone('owner@example.com')
+  const b = await phone('owner@example.com')
+  await a.history.record('droshky', 'made on A, pushed late')
+  await b.sync.run()
+  expect(b.history.page(0, 10).map((e) => e.word)).not.toContain('droshky')
+  await a.sync.run()
+  await b.sync.run()
+  expect(b.history.page(0, 10).map((e) => e.word)).toContain('droshky')
 })
 
 test("another account's token and a signed-out request are refused by the rules", async () => {

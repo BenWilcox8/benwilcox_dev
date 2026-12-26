@@ -1,6 +1,6 @@
 export type Index = {
   words: string[]
-  /** Frequency bucket per word: 35 most frequent, 0 rarest or unranked. */
+  /** Frequency bucket per word: 35 most frequent, 9 the rarest counted word, 3 any word without a count. */
   buckets: Uint8Array
   /** First index of each first letter a-z, plus the end: letterStart[26] === words.length. */
   letterStart: Int32Array
@@ -19,7 +19,7 @@ export function buildIndex(text: string): Index {
     words[i] = line.slice(0, -1)
     buckets[i] = parseInt(line[line.length - 1], 36)
     const letter = line.charCodeAt(0) - 97
-    if (letterStart[letter] === lines.length && (letter === 0 || letterStart[letter - 1] <= i)) letterStart[letter] = Math.min(letterStart[letter], i)
+    if (i === 0 || lines[i - 1].charCodeAt(0) !== line.charCodeAt(0)) letterStart[letter] = i
   }
   for (let l = 25; l >= 0; l--) letterStart[l] = Math.min(letterStart[l], letterStart[l + 1])
   return { words, buckets, letterStart }
@@ -143,4 +143,11 @@ export function suggest(index: Index, typed: string, history: ReadonlySet<string
     add(near.ids())
   }
   return out.map((id) => words[id])
+}
+
+/** Local rows and Datamuse rows for the same typed text: the exact word first (Search opens the first row), then local, then Datamuse, five at most. */
+export function mergeSuggestions(typed: string, local: string[], remote: string[]): string[] {
+  const q = typed.trim().toLowerCase()
+  const exact = remote.includes(q) || local.includes(q) ? [q] : []
+  return [...new Set([...exact, ...local, ...remote])].slice(0, SUGGESTION_COUNT)
 }

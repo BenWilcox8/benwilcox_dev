@@ -2,6 +2,8 @@ import type { Db } from './db'
 import type { Remote } from './firebase'
 import type { History } from './history'
 
+const EPOCH = '1970-01-01T00:00:00Z'
+
 export type Sync = { flush(): Promise<void>; pull(): Promise<void>; run(): Promise<void> }
 
 export function createSync({ db, history, remote }: { db: Db; history: History; remote: Remote }): Sync {
@@ -25,17 +27,14 @@ export function createSync({ db, history, remote }: { db: Db; history: History; 
 
   async function pull() {
     if (!remote.signedIn()) return
-    const cursor = (await db.getMeta<number>('cursor')) ?? 0
-    let max = cursor
+    const cursor = (await db.getMeta<string>('syncCursor')) ?? EPOCH
     try {
-      for (const e of await remote.since(cursor)) {
-        await history.applyRemote(e)
-        max = Math.max(max, e.updated)
-      }
+      const got = await remote.since(cursor)
+      for (const e of got.entries) await history.applyRemote(e)
+      if (got.cursor !== cursor) await db.setMeta('syncCursor', got.cursor)
     } catch {
-      return
+      /* Offline or signed out: the next run asks again from the same cursor. */
     }
-    if (max > cursor) await db.setMeta('cursor', max)
   }
 
   return { flush, pull, async run() { await flush(); await pull() } }

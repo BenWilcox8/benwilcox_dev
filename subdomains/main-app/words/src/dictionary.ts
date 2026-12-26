@@ -74,9 +74,14 @@ export type LookupDeps = {
 
 const FREE_GAP_MS = 1000
 
+type Listener = (d: Definition) => void
+type Running = { promise: Promise<Definition | null>; listeners: Set<Listener>; latest?: Definition }
+
 export function createLookup(deps: LookupDeps) {
   let nextFree = 0
-  const inflight = new Map<string, Promise<Definition | null>>()
+  const running = new Map<string, Running>()
+  // Datamuse answers by word, kept for the page's life so a prefetch and the open after it share one request.
+  const datamuseAnswers = new Map<string, Promise<DatamuseResult>>()
 
   const getJson = async (url: string): Promise<unknown> => {
     try {
@@ -86,7 +91,14 @@ export function createLookup(deps: LookupDeps) {
       return null
     }
   }
-  const datamuse = (w: string) => getJson(`https://api.datamuse.com/words?sp=${encodeURIComponent(w)}&md=d&max=3`)
+  const datamuse = (w: string) => {
+    let p = datamuseAnswers.get(w)
+    if (!p) {
+      p = getJson(`https://api.datamuse.com/words?sp=${encodeURIComponent(w)}&md=d&max=3`).then((j) => parseDatamuse(w, j))
+      datamuseAnswers.set(w, p)
+    }
+    return p
+  }
   // Free Dictionary answered 429 to bursts, so its requests start a second apart.
   const free = async (w: string) => {
     const wait = nextFree - deps.now()
@@ -94,40 +106,80 @@ export function createLookup(deps: LookupDeps) {
     if (wait > 0) await deps.sleep(wait)
     return getJson(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(w)}`)
   }
+  // The cache is a speed-up only: a failing one reads as a miss and writes as nothing.
+  const cacheGet = async (w: string) => {
+    try {
+      return await deps.cache.get(w)
+    } catch {
+      return undefined
+    }
+  }
+  const cacheSet = async (w: string, d: Definition) => {
+    try {
+      await deps.cache.set(w, d)
+    } catch {
+      /* see above */
+    }
+  }
 
-  async function fetchWord(word: string, onUpdate?: (d: Definition) => void): Promise<Definition | null> {
-    const dmP = datamuse(word).then((j) => parseDatamuse(word, j))
+  async function fetchWord(word: string, emit: Listener): Promise<Definition | null> {
+    const dmP = datamuse(word)
     const fdP = free(word).then(parseFree)
-    const pushed = (d: Definition | null) => d && onUpdate?.(d)
     // The first usable answer shows at once; the other merges in when it lands.
     let dm: DatamuseResult | undefined
     let fd: FreeResult | null | undefined
-    const settle = () => pushed(mergeDefinitions(word, dm ?? { kind: 'none' }, fd ?? null))
-    void dmP.then((r) => { dm = r; if (r.kind === 'senses') settle() })
-    void fdP.then((r) => { fd = r; if (dm?.kind !== 'base') settle() })
+    const settle = () => {
+      const d = mergeDefinitions(word, dm ?? { kind: 'none' }, fd ?? null)
+      if (d) emit(d)
+    }
+    void dmP.then((r) => {
+      dm = r
+      if (r.kind === 'senses') settle()
+    })
+    void fdP.then((r) => {
+      fd = r
+      if (dm?.kind !== 'base') settle()
+    })
     const [dmR, fdR] = await Promise.all([dmP, fdP])
     if (dmR.kind === 'base') {
-      const base = await fetchWord(dmR.base, onUpdate)
+      const base = await fetchWord(dmR.base, emit)
       if (base) return { ...base, word, baseOf: dmR.base }
     }
     return mergeDefinitions(word, dmR, fdR)
   }
 
-  return async function lookup(raw: string, onUpdate?: (d: Definition) => void): Promise<Definition | null> {
+  async function lookup(raw: string, onUpdate?: Listener): Promise<Definition | null> {
     const word = raw.trim().toLowerCase()
-    const cached = await deps.cache.get(word)
+    const cached = await cacheGet(word)
     if (cached) return cached
-    const running = inflight.get(word)
-    if (running) return running
-    const p = fetchWord(word, onUpdate).then(async (d) => {
-      if (d) await deps.cache.set(word, d)
-      return d
-    })
-    inflight.set(word, p)
-    try {
-      return await p
-    } finally {
-      inflight.delete(word)
+    let run = running.get(word)
+    if (!run) {
+      const r: Running = { promise: undefined as unknown as Promise<Definition | null>, listeners: new Set() }
+      r.promise = fetchWord(word, (d) => {
+        r.latest = d
+        for (const l of r.listeners) l(d)
+      }).then(async (d) => {
+        if (d) await cacheSet(word, d)
+        return d
+      })
+      running.set(word, r)
+      void r.promise.finally(() => running.delete(word))
+      run = r
     }
+    // A caller that joins a lookup already under way still gets the answer so far.
+    if (onUpdate) {
+      run.listeners.add(onUpdate)
+      if (run.latest) onUpdate(run.latest)
+    }
+    return run.promise
   }
+
+  /** Warms the Datamuse answer only; it never takes one of Free Dictionary's one-a-second slots ahead of an open. */
+  async function prefetch(raw: string): Promise<void> {
+    const word = raw.trim().toLowerCase()
+    if (!word || (await cacheGet(word))) return
+    await datamuse(word)
+  }
+
+  return { lookup, prefetch }
 }

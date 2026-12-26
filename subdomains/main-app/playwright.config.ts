@@ -5,7 +5,7 @@ export default defineConfig({
   testDir: 'test-e2e',
   fullyParallel: false,
   workers: 1,
-  use: { ...devices['iPhone 14'], baseURL: 'http://localhost:4391', serviceWorkers: 'allow' },
+  use: { ...devices['iPhone 14'], baseURL: 'http://localhost:4391', serviceWorkers: 'block' },
   projects: [{ name: 'webkit-iphone', use: { browserName: 'webkit' } }],
   webServer: { command: 'npx vite preview --port 4391 --strictPort', url: 'http://localhost:4391/words/', reuseExistingServer: false },
 })

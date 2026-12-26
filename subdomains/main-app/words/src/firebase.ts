@@ -55,7 +55,7 @@ export function createAuth(cfg: FirebaseConfig, f: Fetch, storage: KV, now: () =
   }
 }
 
-type Fields = Record<string, { stringValue?: string; integerValue?: string; booleanValue?: boolean }>
+type Fields = Record<string, { stringValue?: string; integerValue?: string; booleanValue?: boolean; timestampValue?: string }>
 export const entryToFields = (e: Entry): Fields => ({
   word: { stringValue: e.word },
   sense: { stringValue: e.sense },
@@ -77,8 +77,12 @@ export class AuthRequired extends Error {}
 export type Remote = {
   signedIn(): boolean
   put(e: Entry): Promise<void>
-  /** Every entry whose `updated` is after `cursor`, oldest first, deletions included. */
-  since(cursor: number): Promise<Entry[]>
+  /**
+   * Entries the server stamped after `cursor` (a Firestore timestamp string), oldest first, deletions included,
+   * with the stamp of the last one. The stamp is the server's, not the device's, so an entry made offline and
+   * pushed late is still newer than every cursor taken before it arrived.
+   */
+  since(cursor: string): Promise<{ entries: Entry[]; cursor: string }>
 }
 
 export function createRemote(cfg: FirebaseConfig, auth: Auth, f: Fetch): Remote {
@@ -96,12 +100,22 @@ export function createRemote(cfg: FirebaseConfig, auth: Auth, f: Fetch): Remote 
     async put(e) {
       const uid = auth.user()?.uid
       if (!uid) throw new AuthRequired('signed out')
-      await call(`${root}/words/${uid}/entries/${encodeURIComponent(e.word)}`, { method: 'PATCH', body: JSON.stringify({ fields: entryToFields(e) }) })
+      await call(`${root}:commit`, {
+        method: 'POST',
+        body: JSON.stringify({
+          writes: [
+            {
+              update: { name: `projects/${cfg.projectId}/databases/(default)/documents/words/${uid}/entries/${encodeURIComponent(e.word)}`, fields: entryToFields(e) },
+              updateTransforms: [{ fieldPath: 'synced', setToServerValue: 'REQUEST_TIME' }],
+            },
+          ],
+        }),
+      })
     },
     async since(cursor) {
       const uid = auth.user()?.uid
       if (!uid) throw new AuthRequired('signed out')
-      const out: Entry[] = []
+      const entries: Entry[] = []
       let after = cursor
       for (;;) {
         const rows = (await call(`${root}/words/${uid}:runQuery`, {
@@ -109,16 +123,16 @@ export function createRemote(cfg: FirebaseConfig, auth: Auth, f: Fetch): Remote 
           body: JSON.stringify({
             structuredQuery: {
               from: [{ collectionId: 'entries' }],
-              where: { fieldFilter: { field: { fieldPath: 'updated' }, op: 'GREATER_THAN', value: { integerValue: String(after) } } },
-              orderBy: [{ field: { fieldPath: 'updated' }, direction: 'ASCENDING' }],
+              where: { fieldFilter: { field: { fieldPath: 'synced' }, op: 'GREATER_THAN', value: { timestampValue: after } } },
+              orderBy: [{ field: { fieldPath: 'synced' }, direction: 'ASCENDING' }],
               limit: 300,
             },
           }),
         })) as { document?: { name: string; fields: Fields } }[]
-        const page = rows.flatMap((r) => (r.document ? [entryFromDoc(r.document)] : []))
-        out.push(...page)
-        if (page.length < 300) return out
-        after = page[page.length - 1].updated
+        const docs = rows.flatMap((r) => (r.document ? [r.document] : []))
+        entries.push(...docs.map(entryFromDoc))
+        if (docs.length < 300) return { entries, cursor: docs.length ? (docs[docs.length - 1].fields.synced?.timestampValue ?? after) : after }
+        after = docs[docs.length - 1].fields.synced?.timestampValue ?? after
       }
     },
   }

@@ -29,9 +29,59 @@ async function ready(page: Page) {
   await page.locator('#q').fill('')
 }
 
+const LIVE = process.env.LIVE === '1'
+
 test.beforeEach(async ({ page }) => {
-  await stubDictionaries(page)
+  if (!LIVE) await stubDictionaries(page)
 })
+
+// Opt-in (LIVE=1): the real Datamuse and Free Dictionary, nothing replayed.
+test('live dictionaries: a real lookup of obsequious shows a definition', async ({ page }) => {
+  test.skip(!LIVE, 'set LIVE=1 to call the live dictionary APIs')
+  await ready(page)
+  await page.locator('#q').pressSequentially('obsequious')
+  await page.locator('#sugg button[data-word="obsequious"]').click()
+  await expect(page.locator('#def')).toContainText(/eager|fawning|servile/, { timeout: 5000 })
+})
+
+// Source: review finding - at phone typing pace the tapped word must show Datamuse's answer without waiting for a slow Free Dictionary,
+// and typing must not spend Free Dictionary requests.
+test('first tap at typing pace shows the definition while Free Dictionary is slow', async ({ page }) => {
+  test.skip(LIVE, 'needs the replayed, slowed dictionaries')
+  let freeRequests = 0
+  await page.unrouteAll()
+  await page.route('https://api.datamuse.com/**', (route) => {
+    const sp = new URL(route.request().url()).searchParams.get('sp') ?? ''
+    void route.fulfill({ contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: sp === 'obsequious' ? fx('dm-obsequious') : '[]' })
+  })
+  await page.route('https://api.dictionaryapi.dev/**', async (route) => {
+    freeRequests++
+    await new Promise((r) => setTimeout(r, 3000))
+    await route.fulfill({ contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: fx('fd-obsequious') })
+  })
+  await ready(page)
+  await page.locator('#q').pressSequentially('obsequious', { delay: 90 })
+  await expect(page.locator('#sugg button[data-word="obsequious"]')).toBeVisible()
+  expect(freeRequests).toBe(0)
+  const t = Date.now()
+  await page.locator('#sugg button[data-word="obsequious"]').click()
+  await expect(page.locator('#def')).toContainText('Excessively eager', { timeout: 1500 })
+  const ms = Date.now() - t
+  console.log(`first tap to definition with Free Dictionary at 3 s: ${ms} ms`)
+  expect(ms).toBeLessThan(1000)
+  await expect.poll(() => freeRequests).toBe(1)
+})
+
+// Source: the captain's address is benwilcox.dev/words. Whether the host serves this page at the bare path or at /words/ is the host's choice
+// (checked after the project is resumed); if it serves the page at /words, the page must move itself to /words/ so its scope and service worker apply.
+test('the page served at the bare path /words moves itself to /words/', async ({ page }) => {
+  const html = readFileSync('dist/words/index.html', 'utf8')
+  await page.route(/\/words(\?.*)?$/, (route) => route.fulfill({ contentType: 'text/html', body: html }))
+  await page.goto('/words?w=verst')
+  await expect(page).toHaveURL(/\/words\/\?w=verst$/)
+  await expect(page.locator('#q')).toBeVisible()
+})
+
 
 test('type, tap, read, return, see it in history, swipe it away, undo', async ({ page }) => {
   await ready(page)
@@ -131,7 +181,10 @@ function serveDist(port: number): Promise<Server> {
   return new Promise((ok) => server.listen(port, () => ok(server)))
 }
 
-test('repeat open works offline from the service worker cache', async ({ page }) => {
+// An active service worker takes the page's requests out of Playwright's routing, so only this journey lets one run.
+test.describe('with the service worker', () => {
+  test.use({ serviceWorkers: 'allow' })
+  test('repeat open works offline from the service worker cache', async ({ page }) => {
   const server = await serveDist(4392)
   try {
     await stubDictionaries(page)
@@ -152,6 +205,7 @@ test('repeat open works offline from the service worker cache', async ({ page })
   await page.locator('#def .close').click()
   await page.locator('#q').pressSequentially('obseq')
   await expect(page.locator('#sugg li')).toHaveCount(5)
+  })
 })
 
 test('2,000 entries: only rows near the screen exist, and scrolling keeps loading', async ({ page }) => {

@@ -8,6 +8,9 @@ import { createSync } from './sync'
 // A stand-in for the Firebase Auth and Firestore REST APIs, shaped like their documented requests and answers.
 function fakeServer(owner = { uid: 'uid-1', email: 'me@example.com', password: 'pw' }) {
   const docs = new Map<string, { fields: Record<string, unknown> }>()
+  let serverClock = 0
+  const queries: string[] = []
+  const stamp = () => `2026-12-26T21:00:00.${String(++serverClock).padStart(6, '0')}Z`
   const log: string[] = []
   let offline = false
   let tokenSeq = 0
@@ -24,21 +27,28 @@ function fakeServer(owner = { uid: 'uid-1', email: 'me@example.com', password: '
     const headers = init?.headers as Record<string, string>
     if (!(headers?.Authorization ?? '').startsWith('Bearer id-')) return reply(401, {})
     const base = `/documents/words/${owner.uid}`
-    if (url.includes(`${base}/entries/`) && init?.method === 'PATCH') {
-      docs.set(decodeURIComponent(url.split('/entries/')[1].replace(/\?.*/, '')), body as { fields: Record<string, unknown> })
-      return reply(200, {})
+    if (url.endsWith('/documents:commit')) {
+      const w = (body.writes as { update: { name: string; fields: Record<string, unknown> }; updateTransforms: { fieldPath: string; setToServerValue: string }[] }[])[0]
+      if (!w.update.name.includes(base + '/entries/')) return reply(403, {})
+      const fields = { ...w.update.fields }
+      for (const tr of w.updateTransforms) if (tr.setToServerValue === 'REQUEST_TIME') fields[tr.fieldPath] = { timestampValue: stamp() }
+      docs.set(decodeURIComponent(w.update.name.split('/entries/')[1]), { fields })
+      return reply(200, { writeResults: [{}] })
     }
     if (url.includes(`${base}:runQuery`)) {
-      const q = (body.structuredQuery as { where: { fieldFilter: { value: { integerValue: string } } } }).where.fieldFilter.value.integerValue
+      const q = (body.structuredQuery as { where: { fieldFilter: { field: { fieldPath: string }; value: { timestampValue: string } } } }).where.fieldFilter
+      expect(q.field.fieldPath).toBe('synced')
+      queries.push(q.value.timestampValue)
+      const at = (d: { fields: Record<string, unknown> }) => (d.fields.synced as { timestampValue: string }).timestampValue
       const rows = [...docs.entries()]
-        .filter(([, d]) => Number((d.fields.updated as { integerValue: string }).integerValue) > Number(q))
-        .sort((a, b) => Number((a[1].fields.updated as { integerValue: string }).integerValue) - Number((b[1].fields.updated as { integerValue: string }).integerValue))
+        .filter(([, d]) => at(d) > q.value.timestampValue)
+        .sort((a, b) => (at(a[1]) < at(b[1]) ? -1 : 1))
         .map(([id, d]) => ({ document: { name: `projects/p/databases/(default)${base}/entries/${id}`, fields: d.fields } }))
       return reply(200, rows.length ? rows : [{ readTime: 'now' }])
     }
     return reply(404, {})
   }
-  return { fetch: fetchFn as unknown as typeof fetch, docs, log, setOffline: (v: boolean) => (offline = v), owner }
+  return { fetch: fetchFn as unknown as typeof fetch, docs, log, queries, putDirect: (word: string, fields: Record<string, unknown>) => docs.set(word, { fields: { ...fields, synced: { timestampValue: stamp() } } }), setOffline: (v: boolean) => (offline = v), owner }
 }
 
 const cfg = { apiKey: 'k', projectId: 'p' }
@@ -115,7 +125,7 @@ describe('sync', () => {
     const slow = server.fetch
     let injected = false
     const remote = createRemote(cfg, auth, ((url: string, init?: RequestInit) => {
-      if (!injected && init?.method === 'PATCH') {
+      if (!injected && url.endsWith(':commit')) {
         injected = true
         return h.record('verst', 'a').then(() => slow(url, init))
       }
@@ -139,18 +149,38 @@ describe('sync', () => {
     expect(h2.page(0, 10)).toEqual([])
   })
 
-  test('pull asks only for entries updated since the last pull', async () => {
+  test('pull asks only for what the server stamped after the last pull, and keeps that stamp as its cursor', async () => {
     await auth.signIn('me@example.com', 'pw')
     await h.record('verst', 'a')
     await sync().run()
     const s = sync()
     await s.pull()
-    const before = server.docs.size
-    server.docs.set('droshky', { fields: entryToFields({ word: 'droshky', sense: 'b', lookups: 1, created: 99999, updated: 99999 }) })
+    server.putDirect('droshky', entryToFields({ word: 'droshky', sense: 'b', lookups: 1, created: 1, updated: 1 }))
     await s.pull()
-    expect(before).toBe(1)
-    expect(h.page(0, 10).map((e) => e.word)).toEqual(['droshky', 'verst'])
-    expect(await db.getMeta('cursor')).toBe(99999)
+    expect(server.queries).toEqual(['1970-01-01T00:00:00Z', '2026-12-26T21:00:00.000001Z', '2026-12-26T21:00:00.000001Z'])
+    expect(h.page(0, 10).map((e) => e.word).sort()).toEqual(['droshky', 'verst'])
+    expect(await db.getMeta('syncCursor')).toBe('2026-12-26T21:00:00.000002Z')
+  })
+
+  // Source: review finding - a change pushed late (made offline) carries an old device stamp and must still reach a device that synced in between.
+  test('an entry made offline on one phone and pushed late still reaches a phone that synced in between', async () => {
+    await auth.signIn('me@example.com', 'pw')
+    server.setOffline(true)
+    clock = 1000
+    await h.record('verst', 'made offline')
+    await sync().run()
+    server.setOffline(false)
+
+    const db2 = await openDb('phone-b')
+    const h2 = await createHistory(db2, () => 9_000_000)
+    const b = createSync({ db: db2, history: h2, remote: createRemote(cfg, auth, server.fetch) })
+    await h2.record('droshky', 'made later on B')
+    await b.run()
+    expect(h2.page(0, 10).map((e) => e.word)).toEqual(['droshky'])
+
+    await sync().run()
+    await b.run()
+    expect(h2.page(0, 10).map((e) => e.word).sort()).toEqual(['droshky', 'verst'])
   })
 
   test('an expired token is refreshed rather than asking for the password again', async () => {

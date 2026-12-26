@@ -81,13 +81,13 @@ function harness(routes: Record<string, unknown>) {
     return Promise.resolve(key ? { ok: true, status: 200, json: () => Promise.resolve(routes[key]) } : { ok: false, status: 404, json: () => Promise.resolve({}) })
   }
   const store = new Map<string, Definition | null>()
-  const lookup = createLookup({
+  const dict = createLookup({
     fetch: fetchFn as unknown as typeof fetch,
     cache: { get: (w) => Promise.resolve(store.get(w)), set: (w, d) => (store.set(w, d), Promise.resolve()) },
     now: () => clock,
     sleep: (ms) => ((clock += ms), Promise.resolve()),
   })
-  return { lookup, calls, times, store }
+  return { lookup: dict.lookup, prefetch: dict.prefetch, calls, times, store }
 }
 
 describe('lookup', () => {
@@ -119,6 +119,75 @@ describe('lookup', () => {
     await h.lookup('verst')
     const free = h.calls.map((c, i) => [c, h.times[i]] as const).filter(([c]) => c.includes('entries/en'))
     expect(free[1][1] - free[0][1]).toBeGreaterThanOrEqual(1000)
+  })
+
+  // Source: review finding - a tap after a prefetch must still show the first answer, not wait for Free Dictionary.
+  test('a tap that joins a running lookup gets the answer so far, then the rest', async () => {
+    const h = harness({ 'sp=obsequious': fx('dm-obsequious'), 'entries/en/': fx('fd-obsequious') })
+    const first = h.lookup('obsequious')
+    const seen: Definition[] = []
+    const second = h.lookup('obsequious', (d) => seen.push(d))
+    await Promise.all([first, second])
+    expect(seen.length).toBeGreaterThanOrEqual(1)
+    expect(seen.at(-1)?.pron).toBe('/əbˈsiːkwi.əs/')
+    expect(h.calls).toHaveLength(2)
+  })
+
+  test('a late joiner is replayed what already arrived while Free Dictionary is still out', async () => {
+    let releaseFree: () => void = () => undefined
+    const gate = new Promise<void>((r) => (releaseFree = r))
+    const ok = (body: unknown) => ({ ok: true, status: 200, json: () => Promise.resolve(body) })
+    const lookup = createLookup({
+      fetch: ((url: string) => (url.includes('datamuse') ? Promise.resolve(ok(fx('dm-obsequious'))) : gate.then(() => ok(fx('fd-obsequious'))))) as unknown as typeof fetch,
+      cache: { get: () => Promise.resolve(undefined), set: () => Promise.resolve() },
+      now: () => 0,
+      sleep: () => Promise.resolve(),
+    })
+    const running = lookup.lookup('obsequious')
+    await new Promise((r) => setTimeout(r, 0))
+    const seen: Definition[] = []
+    const late = lookup.lookup('obsequious', (d) => seen.push(d))
+    await new Promise((r) => setTimeout(r, 0))
+    expect(seen).toHaveLength(1)
+    expect(seen[0].pron).toBeUndefined()
+    releaseFree()
+    await Promise.all([running, late])
+    expect(seen.at(-1)?.pron).toBe('/əbˈsiːkwi.əs/')
+  })
+
+  test('a prefetch asks only Datamuse, and the open that follows reuses that answer', async () => {
+    const h = harness({ 'sp=obsequious': fx('dm-obsequious'), 'entries/en/': fx('fd-obsequious') })
+    await h.prefetch('obsequious')
+    expect(h.calls).toHaveLength(1)
+    expect(h.calls[0]).toContain('datamuse')
+    const d = await h.lookup('obsequious')
+    expect(d?.pron).toBe('/əbˈsiːkwi.əs/')
+    expect(h.calls.filter((c) => c.includes('datamuse'))).toHaveLength(1)
+    expect(h.calls.filter((c) => c.includes('entries/en'))).toHaveLength(1)
+  })
+
+  test('typing-pace prefetches never push a tapped word behind Free Dictionary slots', async () => {
+    const h = harness({ 'sp=': fx('dm-obsequious'), 'entries/en/': fx('fd-obsequious') })
+    for (const w of ['a', 'ab', 'abs', 'abse']) await h.prefetch(w)
+    await h.lookup('obsequious')
+    const free = h.calls.map((c, i) => [c, h.times[i]] as const).filter(([c]) => c.includes('entries/en'))
+    expect(free).toHaveLength(1)
+    expect(free[0][1]).toBe(0)
+  })
+
+  test('a failing cache is a miss on read and a no-op on write', async () => {
+    const calls: string[] = []
+    const lookup = createLookup({
+      fetch: ((url: string) => {
+        calls.push(url)
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(url.includes('datamuse') ? fx('dm-obsequious') : fx('fd-obsequious')) })
+      }) as unknown as typeof fetch,
+      cache: { get: () => Promise.reject(new Error('idb')), set: () => Promise.reject(new Error('idb')) },
+      now: () => 0,
+      sleep: () => Promise.resolve(),
+    })
+    const d = await lookup.lookup('obsequious')
+    expect(d?.senses).toHaveLength(3)
   })
 
   test('when both miss it resolves null and the miss is not cached', async () => {

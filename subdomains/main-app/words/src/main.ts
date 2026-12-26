@@ -1,10 +1,11 @@
 import './words.css'
-import { openDb } from './db'
+import { openDbOrMemory } from './db'
 import { createLookup, type Definition } from './dictionary'
 import { createAuth, createRemote } from './firebase'
-import { createHistory } from './history'
+import { createHistory, type History } from './history'
 import { createList } from './list'
 import { renderDefinition } from './render'
+import { mergeSuggestions } from './suggest'
 import type { Out } from './suggest.worker'
 import { createSync } from './sync'
 
@@ -21,38 +22,32 @@ const dialog = $<HTMLDialogElement>('signin')
 const cfg = { apiKey: String(import.meta.env.VITE_FIREBASE_API_KEY ?? ''), projectId: String(import.meta.env.VITE_FIREBASE_PROJECT_ID ?? '') }
 
 async function start() {
-  const db = await openDb()
-  const history = await createHistory(db)
+  // The box and the worker come up first and need no storage, so a slow or broken IndexedDB cannot stop typing.
+  const state: { history?: History } = {}
   const memo = new Map<string, Definition>()
-  const lookup = createLookup({
+  let dbPromise: ReturnType<typeof openDbOrMemory> | undefined
+  const getDb = () => (dbPromise ??= openDbOrMemory())
+  const dictionary = createLookup({
     fetch: (...a) => fetch(...a),
     cache: {
-      get: async (w) => memo.get(w) ?? (await db.getDef(w)),
-      set: async (w, d) => (memo.set(w, d), db.putDef(w, d)),
+      get: async (w) => memo.get(w) ?? (await getDb()).getDef(w),
+      set: async (w, d) => {
+        memo.set(w, d)
+        await (await getDb()).putDef(w, d)
+      },
     },
     now: Date.now,
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   })
-  const auth = createAuth(cfg, (...a) => fetch(...a), localStorage)
-  const sync = createSync({ db, history, remote: createRemote(cfg, auth, (...a) => fetch(...a)) })
+  const lookup = dictionary.lookup
 
-  const list = createList(histEl, history, {
-    open: (w) => openWord(w),
-    remove: (w) => void removeWord(w),
-    prefetch: (w) => void lookup(w),
-  })
-  const refreshList = () => {
-    list.refresh()
-    $('empty').hidden = history.size() > 0
-    worker.postMessage({ type: 'history', words: [...history.words()] })
-  }
-
-  // Suggestions are worked out in a worker so typing never waits on them.
   const worker = new Worker(new URL('./suggest.worker.ts', import.meta.url), { type: 'module' })
   let ready = false
   let queryId = 0
   let shown: string[] = []
+  let local: string[] = []
   let prefetchTimer = 0
+  let fallbackTimer = 0
   worker.onmessage = (ev: MessageEvent<Out>) => {
     const m = ev.data
     if (m.type === 'ready') {
@@ -60,28 +55,40 @@ async function start() {
       if (input.value.trim()) ask()
     } else if (m.id === queryId) {
       performance.measure('suggest-worker', { start: 0, duration: m.ms })
-      showSuggestions(m.words)
-      if (m.words.length < 5) void fallback(input.value, m.id)
+      local = m.words
+      showSuggestions(local)
+      // Datamuse also answers when the list found under five, or does not hold the word as typed.
+      if (m.words.length < 5 || m.words[0] !== input.value.trim().toLowerCase()) scheduleFallback(queryId)
     }
   }
   worker.postMessage({ type: 'init', url: '/words/wordlist.txt' })
+  const historyWords = () => (state.history ? [...state.history.words()] : [])
 
   const ask = () => {
     const q = input.value.trim()
     queryId++
     clearTimeout(prefetchTimer)
+    clearTimeout(fallbackTimer)
+    local = []
     if (!q) return showSuggestions([])
     if (ready) worker.postMessage({ type: 'q', id: queryId, q })
-    else void fallback(q, queryId)
+    else {
+      // Until the list arrives only this keystroke's Datamuse rows show, never the last keystroke's.
+      showSuggestions([])
+      scheduleFallback(queryId)
+    }
   }
 
-  // Datamuse fills in while the list is still loading, or when the list finds under five.
+  const scheduleFallback = (id: number) => {
+    clearTimeout(fallbackTimer)
+    fallbackTimer = window.setTimeout(() => void fallback(input.value, id), 120)
+  }
   async function fallback(q: string, id: number) {
     try {
       const r = await fetch(`https://api.datamuse.com/sug?s=${encodeURIComponent(q.trim())}&max=5`)
       const words = ((await r.json()) as { word: string }[]).map((x) => x.word).filter((w) => /^[a-z]+$/.test(w))
       if (id !== queryId) return
-      showSuggestions([...new Set([...shown, ...words])].slice(0, 5))
+      showSuggestions(mergeSuggestions(q, local, words))
     } catch {
       /* Offline: the local list's answer stays. */
     }
@@ -91,7 +98,7 @@ async function start() {
     shown = words
     suggEl.hidden = words.length === 0 && !input.value.trim()
     histEl.hidden = !!input.value.trim()
-    $('empty').hidden = !!input.value.trim() || history.size() > 0
+    $('empty').hidden = !!input.value.trim() || (state.history?.size() ?? 0) > 0
     const q = input.value.trim().toLowerCase()
     suggEl.replaceChildren(
       ...words.map((w) => {
@@ -109,13 +116,13 @@ async function start() {
       }),
     )
     clearTimeout(prefetchTimer)
-    if (words[0]) prefetchTimer = window.setTimeout(() => void lookup(words[0]), 150)
+    if (words[0]) prefetchTimer = window.setTimeout(() => void dictionary.prefetch(words[0]), 150)
   }
 
   input.addEventListener('input', ask)
   suggEl.addEventListener('pointerdown', (ev) => {
     const w = (ev.target as HTMLElement).closest<HTMLElement>('button')?.dataset.word
-    if (w) void lookup(w)
+    if (w) void dictionary.prefetch(w)
   })
   suggEl.addEventListener('click', (ev) => {
     const w = (ev.target as HTMLElement).closest<HTMLElement>('button')?.dataset.word
@@ -127,6 +134,24 @@ async function start() {
     const w = shown[0] ?? typed
     if (w) openWord(w)
   })
+  if (new URLSearchParams(location.search).get('w') === null) input.focus()
+
+  const db = await getDb()
+  const hist = await createHistory(db)
+  state.history = hist
+  const auth = createAuth(cfg, (...a) => fetch(...a), localStorage)
+  const sync = createSync({ db, history: hist, remote: createRemote(cfg, auth, (...a) => fetch(...a)) })
+
+  const list = createList(histEl, hist, {
+    open: (w) => openWord(w),
+    remove: (w) => void removeWord(w),
+    prefetch: (w) => void dictionary.prefetch(w),
+  })
+  const refreshList = () => {
+    list.refresh()
+    $('empty').hidden = hist.size() > 0
+    worker.postMessage({ type: 'history', words: historyWords() })
+  }
 
   // The definition view: grows from the page with a view transition where Safari has one, else a short transform and fade.
   let current = ''
@@ -160,7 +185,7 @@ async function start() {
       paint(d)
       if (d) {
         const first = d.senses[0]
-        void history.record(word, first ? first.text : '').then(() => {
+        void hist.record(word, first ? first.text : '').catch(() => undefined).then(() => {
           refreshList()
           void sync.run().then(refreshList)
         })
@@ -205,7 +230,7 @@ async function start() {
   // Deleting shows Undo for five seconds.
   let undoTimer = 0
   async function removeWord(word: string) {
-    const entry = await history.remove(word)
+    const entry = await hist.remove(word)
     refreshList()
     toast.replaceChildren()
     const msg = Object.assign(document.createElement('span'), { textContent: `Deleted ${word}` })
@@ -213,7 +238,7 @@ async function start() {
     undo.addEventListener('click', () => {
       clearTimeout(undoTimer)
       toast.hidden = true
-      void history.restore(entry).then(() => {
+      void hist.restore(entry).then(() => {
         refreshList()
         void sync.run().then(refreshList)
       })

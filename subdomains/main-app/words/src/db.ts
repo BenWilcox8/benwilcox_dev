@@ -41,3 +41,31 @@ export async function openDb(name = 'words'): Promise<Db> {
     setMeta: async (k, v) => void (await wrap(store('meta', 'readwrite').put(v, k))),
   }
 }
+
+/** A Db that lives only in memory, for when IndexedDB is unavailable or broken: the page still works, nothing is kept across opens. */
+export function memoryDb(): Db {
+  const entries = new Map<string, Entry>()
+  const defs = new Map<string, Definition>()
+  const outbox = new Set<string>()
+  const meta = new Map<string, unknown>()
+  return {
+    allEntries: () => Promise.resolve([...entries.values()]),
+    putEntry: (e) => (entries.set(e.word, e), Promise.resolve()),
+    getDef: (w) => Promise.resolve(defs.get(w)),
+    putDef: (w, d) => (defs.set(w, d), Promise.resolve()),
+    outbox: () => Promise.resolve([...outbox]),
+    addOutbox: (w) => (outbox.add(w), Promise.resolve()),
+    removeOutbox: (w) => (outbox.delete(w), Promise.resolve()),
+    getMeta: <T>(k: string) => Promise.resolve(meta.get(k) as T | undefined),
+    setMeta: (k, v) => (meta.set(k, v), Promise.resolve()),
+  }
+}
+
+/** Opens IndexedDB, giving up after a few seconds (WebKit can leave an open hanging) and falling back to memory. */
+export async function openDbOrMemory(timeoutMs = 3000): Promise<Db> {
+  try {
+    return await Promise.race([openDb(), new Promise<never>((_, fail) => setTimeout(() => fail(new Error('IndexedDB open timed out')), timeoutMs))])
+  } catch {
+    return memoryDb()
+  }
+}
