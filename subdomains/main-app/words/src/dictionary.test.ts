@@ -190,6 +190,17 @@ describe('lookup', () => {
     expect(d?.senses).toHaveLength(3)
   })
 
+  test('a cache that never answers (IndexedDB hanging open) does not hold the network back', async () => {
+    const lookup = createLookup({
+      fetch: ((url: string) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(url.includes('datamuse') ? fx('dm-obsequious') : fx('fd-obsequious')) })) as unknown as typeof fetch,
+      cache: { get: () => new Promise(() => undefined), set: () => new Promise(() => undefined) },
+      now: () => 0,
+      sleep: () => Promise.resolve(),
+    })
+    const d = await Promise.race([lookup.lookup('obsequious'), new Promise<null>((r) => setTimeout(() => r(null), 1000))])
+    expect(d?.senses).toHaveLength(3)
+  })
+
   test('when both miss it resolves null and the miss is not cached', async () => {
     const h = harness({})
     expect(await h.lookup('zzzxq')).toBeNull()

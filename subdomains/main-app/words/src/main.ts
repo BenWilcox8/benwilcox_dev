@@ -171,13 +171,16 @@ async function start() {
     if (!fromUrl) {
       history_push(word)
     }
+    // A view transition runs its callback a frame or more later, so it draws the newest answer, not the empty view.
+    let latest: Definition | null | undefined
     present(() => {
       defEl.hidden = false
       defEl.scrollTop = 0
-      renderDefinition(defEl, word, undefined)
+      if (current === word) renderDefinition(defEl, word, latest)
     })
     const paint = (d: Definition | null | undefined) => {
       if (current !== word) return
+      latest = d
       renderDefinition(defEl, word, d)
       if (d) performance.measure('open-to-definition', 'open-start')
     }

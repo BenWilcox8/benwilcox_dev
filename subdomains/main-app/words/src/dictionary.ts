@@ -73,6 +73,7 @@ export type LookupDeps = {
 }
 
 const FREE_GAP_MS = 1000
+const CACHE_GRACE_MS = 100
 
 type Listener = (d: Definition) => void
 type Running = { promise: Promise<Definition | null>; listeners: Set<Listener>; latest?: Definition }
@@ -150,7 +151,8 @@ export function createLookup(deps: LookupDeps) {
 
   async function lookup(raw: string, onUpdate?: Listener): Promise<Definition | null> {
     const word = raw.trim().toLowerCase()
-    const cached = await cacheGet(word)
+    // WebKit can leave an IndexedDB open hanging for seconds; a cache that is slower than this is treated as a miss.
+    const cached = await Promise.race([cacheGet(word), new Promise<undefined>((r) => setTimeout(r, CACHE_GRACE_MS))])
     if (cached) return cached
     let run = running.get(word)
     if (!run) {
@@ -158,8 +160,8 @@ export function createLookup(deps: LookupDeps) {
       r.promise = fetchWord(word, (d) => {
         r.latest = d
         for (const l of r.listeners) l(d)
-      }).then(async (d) => {
-        if (d) await cacheSet(word, d)
+      }).then((d) => {
+        if (d) void cacheSet(word, d)
         return d
       })
       running.set(word, r)
