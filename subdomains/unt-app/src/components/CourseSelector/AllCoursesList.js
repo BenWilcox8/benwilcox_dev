@@ -1,12 +1,33 @@
-import React, { useContext, useMemo, useRef, useEffect } from 'react';
+import React, { useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppContext } from '../../contexts/AppContext';
 import CourseItem from './CourseItem';
 import { VariableSizeList as List } from 'react-window';
 import AutoSizer from 'react-virtualized-auto-sizer';
 
+// Defined outside the list: a component made inside it is a new type on every
+// render, which remounts every row and drops the focus inside it.
+const Row = ({ index, style, data: { items, onUse } }) => {
+    const item = items[index];
+    if (item.type === 'separator') {
+        return (
+            <div style={style}>
+                <hr className="my-1 border-gray-400" />
+            </div>
+        );
+    }
+    return (
+        <div style={style} data-course-id={item.data.main_course_id}>
+            <CourseItem course={item.data} onUse={onUse} />
+        </div>
+    );
+};
+
 const AllCoursesList = () => {
     const { filteredCourses, pinnedCourses } = useContext(AppContext);
     const listRef = useRef(null);
+    const containerRef = useRef(null);
+    // The control the keyboard used, until focus is confirmed to be on it again.
+    const [refocus, setRefocus] = useState(null);
 
     const items = useMemo(() => {
         const pinnedCourseIds = new Set(pinnedCourses.map(c => c.main_course_id));
@@ -30,31 +51,53 @@ const AllCoursesList = () => {
         return 40; // Height for course item
       };
 
-      const Row = ({ index, style }) => {
-        const item = items[index];
-        if (item.type === 'separator') {
-          return (
-            <div style={style}>
-              <hr className="my-1 border-gray-400" />
-            </div>
-          );
-        }
-        return (
-          <div style={style}>
-            <CourseItem course={item.data} />
-          </div>
-        );
-      };
-
-    useEffect(() => {
+    useLayoutEffect(() => {
         if(listRef.current){
             // reset cache so rows are re-measured and re-rendered when data shape changes
             listRef.current.resetAfterIndex(0, true);
         }
     }, [items]);
 
+    // A key sends a click with no click count. A mouse click must leave the
+    // list where the reader scrolled it.
+    const rememberKeyboardControl = (event) => {
+        const row = event.target.closest('[data-course-id]');
+        if (event.detail !== 0 || !row) return;
+        setRefocus({
+            courseId: Number(row.dataset.courseId),
+            selector: event.target.closest('.pin-button') ? '.pin-button' : '.course-item-text',
+            attempt: 0,
+        });
+    };
+
+    // Adding or pinning moves a course, and the list draws only the rows near
+    // the ones on screen. A course that moved further than that has no element
+    // to hold focus until the list scrolls to it, which takes another render,
+    // and its pin button exists only once focus is back in the row. So this
+    // runs again until the control has focus. Declared after the size reset
+    // above, so the scroll is measured against the new order.
+    useLayoutEffect(() => {
+        if (!refocus) return;
+        const index = items.findIndex(item => item.data?.main_course_id === refocus.courseId);
+        // A search can leave out a course that was listed only for being pinned.
+        if (index < 0 || refocus.attempt > 2) {
+            setRefocus(null);
+            return;
+        }
+        listRef.current.scrollToItem(index, 'smart');
+        const row = containerRef.current.querySelector(`[data-course-id="${refocus.courseId}"]`);
+        const control = row?.querySelector(refocus.selector);
+        if (control) {
+            control.focus();
+            setRefocus(null);
+            return;
+        }
+        row?.querySelector('.course-item-text').focus();
+        setRefocus({ ...refocus, attempt: refocus.attempt + 1 });
+    }, [refocus, items]);
+
     return (
-        <div className="all-courses-list">
+        <div className="all-courses-list" ref={containerRef}>
             <AutoSizer>
                 {({ height, width }) => (
                     <List
@@ -62,9 +105,10 @@ const AllCoursesList = () => {
                         height={height}
                         itemCount={items.length}
                         itemSize={getItemSize}
+                        itemData={{ items, onUse: rememberKeyboardControl }}
                         width={width}
                         overscanCount={50}
-                        itemKey={(index, data) => {
+                        itemKey={(index) => {
                             const item = items[index];
                             if(item.type === 'course') return `course-${item.data.main_course_id}`;
                             return `separator-${index}`;
@@ -79,4 +123,3 @@ const AllCoursesList = () => {
 };
 
 export default AllCoursesList;
-
