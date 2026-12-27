@@ -88,16 +88,28 @@
     align-items: center;
     justify-content: center;
     opacity: 0;
-    /* The button is invisible until the row is hovered. Without this it stays
-       clickable, so a tap on the left edge of a row deletes it on a touch
-       screen, where there is no hover state. */
+    /* The button is invisible until the row is hovered or the button has
+       keyboard focus. Without this it stays clickable, so a tap on the left
+       edge of a row deletes it on a touch screen, where there is no hover
+       state. */
     pointer-events: none;
     transition: opacity 0.2s, left 0.2s;
 }
 
-.course-info:hover .delete-row-button {
+/* Of the focus states, only the button's own keyboard focus shows it. A tap
+   or click on the course name focuses that name, so :focus-within on the box
+   would put the button under the next tap. */
+.course-info:hover .delete-row-button,
+.delete-row-button:focus-visible {
     opacity: 1;
     pointer-events: auto;
+}
+
+/* Inset: the box clips an outline drawn outside the button, and the dashed
+   border of an active row covers its outer 2px. */
+.delete-row-button:focus-visible {
+    outline: 2px solid #1f1f1f;
+    outline-offset: -4px;
 }
 
 .course-display1-empty-message {
@@ -168,4 +180,11 @@
 .course-display1-wrapper.collapsed .semester-view-header-info {
     padding: 0;
     border-right: none;
+}
+
+/* A collapsed box is 0 wide and clips the button that Tab still reaches. The
+   negative margin keeps the timeline where it is. */
+.course-display1-wrapper.collapsed .course-info:has(.delete-row-button:focus-visible) {
+    width: 24px;
+    margin-right: -24px;
 }
