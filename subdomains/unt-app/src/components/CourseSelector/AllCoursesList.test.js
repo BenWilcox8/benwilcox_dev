@@ -177,4 +177,27 @@ describe('keyboard focus in the Course Selector list', () => {
         expect(addButton('ACCT 5800')).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: addName('ACCT 5780') })).toBeNull();
     });
+
+    // Firefox sends no mouseleave from a row that moves under the pointer, so a
+    // row that crosses between the pinned courses and the rest must start over.
+    it('leaves no hover look on a course the mouse pins or unpins', async () => {
+        await renderSelector();
+        const row = () => addButton('AARS 6820').closest('li');
+        const clickUnderPointer = async (element) => {
+            await act(async () => { fireEvent.click(element(), { detail: 1 }); });
+        };
+
+        fireEvent.mouseEnter(row());
+        await clickUnderPointer(() => addButton('AARS 6820'));
+
+        expect(listed()[0]).toBe('AARS 6820');
+        expect(row()).not.toHaveClass('hover-highlight');
+
+        fireEvent.mouseEnter(row());
+        fireEvent.mouseEnter(pinButton('AARS 6820'));
+        await clickUnderPointer(() => pinButton('AARS 6820'));
+
+        expect(listed()[0]).toBe('AARS 6800');
+        expect(screen.queryByRole('button', { name: 'Pin AARS 6820' })).toBeNull();
+    });
 });

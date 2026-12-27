@@ -37,7 +37,7 @@ const AllCoursesList = () => {
         // from the rest. They carry no label of their own.
         const combined = [];
         if (pinnedCourses.length > 0) {
-          combined.push(...pinnedCourses.map(c => ({ type: 'course', data: c })));
+          combined.push(...pinnedCourses.map(c => ({ type: 'course', data: c, pinned: true })));
           combined.push({ type: 'separator' });
         }
         combined.push(...unpinnedFiltered.map(c => ({ type: 'course', data: c })));
@@ -70,12 +70,12 @@ const AllCoursesList = () => {
         });
     };
 
-    // Adding or pinning moves a course, and the list draws only the rows near
-    // the ones on screen. A course that moved further than that has no element
-    // to hold focus until the list scrolls to it, which takes another render,
-    // and its pin button exists only once focus is back in the row. So this
-    // runs again until the control has focus. Declared after the size reset
-    // above, so the scroll is measured against the new order.
+    // Pinning or unpinning a course replaces its row, and the list draws only
+    // the rows near the ones on screen, so the focused element is gone. The new
+    // row may need a scroll to exist, which takes another render, and its pin
+    // button exists only once focus is back in the row. So this runs again until
+    // the control has focus. Declared after the size reset above, so the scroll
+    // is measured against the new order.
     useLayoutEffect(() => {
         if (!refocus) return;
         const index = items.findIndex(item => item.data?.main_course_id === refocus.courseId);
@@ -110,7 +110,10 @@ const AllCoursesList = () => {
                         overscanCount={50}
                         itemKey={(index) => {
                             const item = items[index];
-                            if(item.type === 'course') return `course-${item.data.main_course_id}`;
+                            // A course that is pinned or unpinned gets a new row. Firefox
+                            // sends no mouseleave from a row moved under the pointer, so
+                            // a row moved instead would keep its hover look.
+                            if(item.type === 'course') return `${item.pinned ? 'pinned' : 'course'}-${item.data.main_course_id}`;
                             return `separator-${index}`;
                         }}
                     >
