@@ -95,9 +95,20 @@
     transition: opacity 0.2s, left 0.2s;
 }
 
-.course-info:hover .delete-row-button {
+/* Only the button's own keyboard focus shows it. A tap or click on the course
+   name focuses that name, so :focus-within on the box would put the button
+   under the next tap. */
+.course-info:hover .delete-row-button,
+.delete-row-button:focus-visible {
     opacity: 1;
     pointer-events: auto;
+}
+
+/* Inset: the box clips an outline drawn outside the button, and the dashed
+   border of an active row covers its outer 2px. */
+.delete-row-button:focus-visible {
+    outline: 2px solid #1f1f1f;
+    outline-offset: -4px;
 }
 
 .course-display1-empty-message {
