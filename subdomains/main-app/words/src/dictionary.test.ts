@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { createLookup, mergeDefinitions, parseDatamuse, parseFree, type Definition } from './dictionary'
 
 // Responses saved from the live Datamuse and Free Dictionary APIs on 2026-12-26.
@@ -261,5 +261,28 @@ describe('lookup', () => {
     const h = harness({})
     expect(await h.lookup('zzzxq')).toBeNull()
     expect(h.store.has('zzzxq')).toBe(false)
+  })
+
+  // Source: task goal - Free Dictionary's synonyms show with Datamuse's, for words looked up before this existed too.
+  test('keeps Free Dictionary synonyms with the definition', async () => {
+    const h = harness({ 'sp=obsequious': fx('dm-obsequious'), 'entries/en/': fx('fd-obsequious') })
+    expect((await h.lookup('obsequious'))?.synonyms).toEqual(['asskissing', 'fawning', 'ingratiating', 'servile', 'slavish', 'smarmy', 'sycophantic', 'truckling'])
+  })
+
+  test('a definition cached without synonyms shows at once and is renewed behind it', async () => {
+    const h = harness({ 'sp=obsequious': fx('dm-obsequious'), 'entries/en/': fx('fd-obsequious') })
+    const old: Definition = { word: 'obsequious', senses: [{ pos: 'adjective', text: 'Old.' }] }
+    h.store.set('obsequious', old)
+    expect(await h.lookup('obsequious')).toBe(old)
+    await vi.waitFor(() => expect(h.store.get('obsequious')?.synonyms).toContain('slavish'))
+  })
+
+  test('renewing never replaces a cached definition with a thinner one', async () => {
+    const h = harness({ 'sp=obsequious': fx('dm-obsequious') })
+    const old: Definition = { word: 'obsequious', pron: '/x/', senses: [{ pos: 'adjective', text: 'Old.' }] }
+    h.store.set('obsequious', old)
+    await h.lookup('obsequious')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(h.store.get('obsequious')).toBe(old)
   })
 })

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { gzipSync } from 'node:zlib'
 import { createServer, type Server } from 'node:http'
 import { extname, join } from 'node:path'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page, type Route } from '@playwright/test'
 
 // Dictionary answers are real responses saved from the live APIs (words/src/fixtures); the page itself,
 // its worker, its word list, its service worker and IndexedDB are the real build.
@@ -267,4 +267,98 @@ test('script before first paint is under 20 KB compressed and the page uses no m
   await page.goto('/words/')
   expect(await page.evaluate(() => getComputedStyle(document.body).fontFamily.toLowerCase())).not.toMatch(/mono|courier/)
   expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe('rgb(17, 17, 17)')
+})
+
+// Source: task goal - synonyms (Free Dictionary's plus Datamuse rel_syn), each opening its own definition, and a usage line;
+// both arrive after the definition, sit below it, and hide on any failure. The answers are real ones saved from the live services.
+async function stubExtras(page: Page, asked: string[] = []) {
+  const json = { contentType: 'application/json', headers: { 'access-control-allow-origin': '*' } }
+  await page.route('https://api.datamuse.com/words?rel_syn=*', (route) => {
+    asked.push('synonyms')
+    const w = new URL(route.request().url()).searchParams.get('rel_syn')
+    void route.fulfill({ ...json, body: w === 'obsequious' ? fx('dm-syn-obsequious') : '[]' })
+  })
+  await page.route('**/api/ngram?*', (route) => {
+    asked.push('usage')
+    const values = (JSON.parse(fx('ngram-obsequious')) as { timeseries: number[] }[])[0].timeseries
+    void route.fulfill({ ...json, body: JSON.stringify({ values }) })
+  })
+}
+
+async function open(page: Page, word: string) {
+  await page.locator('#q').fill(word)
+  await page.locator(`#sugg button[data-word="${word}"]`).click()
+}
+
+test('synonyms and usage sit below the definition; a synonym opens its own, back returns, close ends on the list', async ({ page }) => {
+  await stubExtras(page)
+  await ready(page)
+  await open(page, 'obsequious')
+  // Eight from Free Dictionary and six from Datamuse, three of them the same.
+  await expect(page.locator('#def .syns button')).toHaveCount(11)
+  await expect(page.locator('#def svg path')).toBeVisible()
+  const sense = (await page.locator('#def li').last().boundingBox())!
+  expect((await page.locator('#def .extras').boundingBox())!.y).toBeGreaterThan(sense.y + sense.height)
+
+  await page.locator('#def [data-syn="servile"]').click()
+  await expect(page.locator('#def h1')).toHaveText('servile')
+  await expect(page).toHaveURL(/\?w=servile$/)
+  await page.goBack()
+  await expect(page.locator('#def h1')).toHaveText('obsequious')
+
+  await page.locator('#def [data-syn="fawning"]').click()
+  await expect(page.locator('#def h1')).toHaveText('fawning')
+  await page.locator('#def .close').click()
+  await expect(page.locator('#def')).toBeHidden()
+  await expect(page).toHaveURL(/\/words\/$/)
+})
+
+test('close after a synonym on a page opened straight at a word ends on the list', async ({ page }) => {
+  await stubExtras(page)
+  await page.goto('/words/?w=obsequious')
+  await page.locator('#def [data-syn="servile"]').click()
+  await expect(page.locator('#def h1')).toHaveText('servile')
+  await page.locator('#def .close').click()
+  await expect(page.locator('#def')).toBeHidden()
+  await expect(page).toHaveURL(/\/words\/$/)
+})
+
+test('synonyms and usage are asked for only after the definition is on screen', async ({ page }) => {
+  const asked: string[] = []
+  await stubExtras(page, asked)
+  let release: () => void = () => undefined
+  const gate = new Promise<void>((r) => (release = r))
+  await page.route('https://api.datamuse.com/words?sp=obsequious*', async (route) => {
+    await gate
+    await route.fallback()
+  })
+  await page.route('https://api.dictionaryapi.dev/api/v2/entries/en/obsequious', async (route) => {
+    await gate
+    await route.fallback()
+  })
+  await ready(page)
+  await open(page, 'obsequious')
+  await expect(page.locator('#def h1')).toHaveText('obsequious')
+  await page.waitForTimeout(500)
+  expect(asked).toEqual([])
+  release()
+  await expect(page.locator('#def svg path')).toBeVisible()
+})
+
+test('a failing relay and synonym source leave the definition alone, with no empty heading or error', async ({ page }) => {
+  let failed = 0
+  const fail = (route: Route) => {
+    failed++
+    return route.fulfill({ status: 502, headers: { 'access-control-allow-origin': '*' }, body: '<html>bad gateway</html>' })
+  }
+  await page.route('https://api.datamuse.com/words?rel_syn=*', fail)
+  await page.route('**/api/ngram?*', fail)
+  // Free Dictionary's answer for verst carries no synonyms, so neither part has anything to show.
+  await ready(page)
+  await open(page, 'verst')
+  await expect(page.locator('#def')).toContainText('Russian')
+  await expect.poll(() => failed).toBe(2)
+  await expect(page.locator('#def h2')).toHaveCount(0)
+  await expect(page.locator('#def .extras > *')).toHaveCount(0)
+  await expect(page.locator('#def .credit')).toBeVisible()
 })

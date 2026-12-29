@@ -23,6 +23,7 @@ Source is in `words/src`; static files (manifest, service worker `sw.js`, icons,
 
 - Suggestions run in a Web Worker over `public/words/wordlist.txt` (rebuild with `node scripts/build-wordlist.mjs`; licenses in `public/words/LICENSES.txt`). Datamuse fills in while the list loads.
 - Definitions come from Datamuse and Free Dictionary together, are cached in IndexedDB and prefetched.
+- Synonyms (Free Dictionary and Datamuse) and a Google Books usage line load below a definition once it is on screen, and hide on any failure. The usage line comes from `api/ngram.ts`, a Vercel function that relays Ngram and lets the edge and the phone cache each word for a year. `npm run dev` and `npm run preview` do not run it, so the line is absent there.
 - History is stored in IndexedDB and synced to Firestore (`words/{uid}/entries/{word}`) through the Firebase Auth and Firestore REST APIs. Set `VITE_FIREBASE_API_KEY` and `VITE_FIREBASE_PROJECT_ID` (see `.env.example`); without them the page works and keeps history on the phone only.
 - The rules live in `../pictures-app/firestore.rules`, the project's only rule set.
 - Home-screen icons: `node scripts/make-icons.mjs` (needs Playwright's Chromium).
