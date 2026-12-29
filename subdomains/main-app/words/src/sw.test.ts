@@ -49,17 +49,17 @@ function boot(site: Record<string, { status: number; body: string }>) {
 
 describe('service worker update', () => {
   test('stores the new page only together with every file it names, including the ones the script names', async () => {
-    const v1 = { '/words/': { status: 200, body: '<script src="/assets/words-OLD.js"></script>' }, '/assets/words-OLD.js': { status: 200, body: 'import "/assets/worker-OLD.js"' }, '/assets/worker-OLD.js': { status: 200, body: '' } }
+    const v1 = { '/words/': { status: 200, body: '<script src="/assets/words-OLD.js"></script>' }, '/assets/words-OLD.js': { status: 200, body: 'import "/words/workers/worker-OLD.js"' }, '/words/workers/worker-OLD.js': { status: 200, body: '' } }
     const sw = boot(v1)
     await sw.navigate('/words/')
     expect(sw.store.get('http://x/words/')).toContain('words-OLD')
 
-    const v2 = { '/words/': { status: 200, body: '<script src="/assets/words-NEW.js"></script>' }, '/assets/words-NEW.js': { status: 200, body: 'new Worker("/assets/worker-NEW.js")' }, '/assets/worker-NEW.js': { status: 200, body: '' } }
+    const v2 = { '/words/': { status: 200, body: '<script src="/assets/words-NEW.js"></script>' }, '/assets/words-NEW.js': { status: 200, body: 'new Worker("/words/workers/worker-NEW.js")' }, '/words/workers/worker-NEW.js': { status: 200, body: '' } }
     const next = boot(v2)
     for (const [k, v] of sw.store) next.store.set(k, v)
     expect(await next.navigate('/words/?w=verst')).toContain('words-OLD')
     expect(next.store.get('http://x/words/')).toContain('words-NEW')
-    expect([...next.store.keys()]).toEqual(expect.arrayContaining(['http://x/assets/words-NEW.js', 'http://x/assets/worker-NEW.js']))
+    expect([...next.store.keys()]).toEqual(expect.arrayContaining(['http://x/assets/words-NEW.js', 'http://x/words/workers/worker-NEW.js']))
   })
 
   test('a new page whose file cannot be fetched is not stored, so the old page keeps working offline', async () => {
