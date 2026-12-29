@@ -24,6 +24,7 @@
   "include": [
     "src",
     "words/src",
+    "api",
     "test-e2e",
     "test-emulator"
   ]

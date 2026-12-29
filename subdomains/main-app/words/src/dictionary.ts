@@ -1,8 +1,8 @@
 export type Sense = { pos: string; text: string; label?: string; example?: string }
-export type Definition = { word: string; pron?: string; senses: Sense[]; baseOf?: string }
+export type Definition = { word: string; pron?: string; senses: Sense[]; synonyms?: string[]; baseOf?: string }
 
 export type DatamuseResult = { kind: 'senses'; senses: Sense[] } | { kind: 'base'; base: string } | { kind: 'none' }
-export type FreeResult = { pron?: string; senses: Sense[] }
+export type FreeResult = { pron?: string; senses: Sense[]; synonyms: string[] }
 
 const POS: Record<string, string> = { n: 'noun', v: 'verb', adj: 'adjective', adv: 'adverb', u: 'word' }
 const GRAMMAR = new Set(['uncountable', 'countable', 'transitive', 'intransitive', 'ambitransitive', 'plural', 'singular', 'usually', 'often', 'in the plural'])
@@ -37,17 +37,19 @@ export function parseDatamuse(word: string, json: unknown): DatamuseResult {
 }
 
 export function parseFree(json: unknown): FreeResult | null {
-  const entries = json as { phonetic?: string; phonetics?: { text?: string }[]; meanings?: { partOfSpeech: string; definitions: { definition: string; example?: string }[] }[] }[]
-  if (!Array.isArray(entries) || !entries.length) return null
+  const entries = json as { phonetic?: string; phonetics?: { text?: string }[]; meanings?: { partOfSpeech: string; synonyms?: string[]; definitions: { definition: string; example?: string; synonyms?: string[] }[] }[] }[]
+  if (!Array.isArray(entries)) return null
   const senses: Sense[] = []
+  const synonyms = new Set<string>()
   let pron: string | undefined
   for (const e of entries) {
     pron ??= e.phonetic ?? e.phonetics?.find((p) => p.text)?.text
     for (const m of e.meanings ?? []) {
+      for (const w of [m, ...m.definitions].flatMap((x) => x.synonyms ?? [])) synonyms.add(w)
       for (const d of m.definitions) senses.push(d.example ? { pos: m.partOfSpeech, text: d.definition, example: d.example } : { pos: m.partOfSpeech, text: d.definition })
     }
   }
-  return senses.length ? { pron, senses } : null
+  return { pron, senses, synonyms: [...synonyms] }
 }
 
 /** Datamuse leads (it keeps sense labels and puts the current sense first); Free Dictionary adds pronunciation and examples. */
@@ -59,9 +61,9 @@ export function mergeDefinitions(word: string, dm: DatamuseResult, free: FreeRes
       const example = examples.get(norm(s.text))
       return example ? { ...s, example } : s
     })
-    return { word, ...(free?.pron ? { pron: free.pron } : {}), senses }
+    return { word, ...(free?.pron ? { pron: free.pron } : {}), senses, ...(free ? { synonyms: free.synonyms } : {}) }
   }
-  if (free) return { word, ...(free.pron ? { pron: free.pron } : {}), senses: free.senses }
+  if (free?.senses.length) return { word, ...(free.pron ? { pron: free.pron } : {}), senses: free.senses, synonyms: free.synonyms }
   return null
 }
 
@@ -85,9 +87,11 @@ export function createLookup(deps: LookupDeps) {
   const datamuseAnswers = new Map<string, Promise<DatamuseResult>>()
   const datamuseFailed = new Set<string>()
 
-  const getJson = async (url: string): Promise<unknown> => {
+  // `missing` is what a 404 stands for; any other failure is null.
+  const getJson = async (url: string, missing: unknown = null): Promise<unknown> => {
     try {
       const r = await deps.fetch(url)
+      if (r.status === 404) return missing
       return r.ok ? await r.json() : null
     } catch {
       return null
@@ -113,7 +117,8 @@ export function createLookup(deps: LookupDeps) {
     const wait = nextFree - deps.now()
     nextFree = Math.max(nextFree, deps.now()) + FREE_GAP_MS
     if (wait > 0) await deps.sleep(wait)
-    return getJson(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(w)}`)
+    // A word it does not hold is an answer with nothing in it, kept so that it is not asked again.
+    return getJson(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(w)}`, [])
   }
   // The cache is a speed-up only: a failing one reads as a miss and writes as nothing.
   const cacheGet = async (w: string) => {
@@ -152,7 +157,7 @@ export function createLookup(deps: LookupDeps) {
     const [dmR, fdR] = await Promise.all([dmP, fdP])
     if (datamuseFailed.has(word)) run.thin = true
     if (dmR.kind === 'base') {
-      const base = await fetchWord(dmR.base, emit, run)
+      const base = await fetchWord(dmR.base, (d) => emit({ ...d, word, baseOf: dmR.base }), run)
       if (base) return { ...base, word, baseOf: dmR.base }
     }
     return mergeDefinitions(word, dmR, fdR)
@@ -162,7 +167,21 @@ export function createLookup(deps: LookupDeps) {
     const word = raw.trim().toLowerCase()
     // WebKit can leave an IndexedDB open hanging for seconds; a cache that is slower than this is treated as a miss.
     const cached = await Promise.race([cacheGet(word), new Promise<undefined>((r) => setTimeout(r, CACHE_GRACE_MS))])
-    if (cached) return cached
+    if (cached) {
+      // Definitions kept before synonyms were stored, or while Free Dictionary was unreachable, are renewed behind the answer.
+      if (!cached.synonyms) void start(word, cached).promise
+      return cached
+    }
+    const run = start(word)
+    // A caller that joins a lookup already under way still gets the answer so far.
+    if (onUpdate) {
+      run.listeners.add(onUpdate)
+      if (run.latest) onUpdate(run.latest)
+    }
+    return run.promise
+  }
+
+  function start(word: string, old?: Definition): Running {
     let run = running.get(word)
     if (!run) {
       const r: Running = { promise: undefined as unknown as Promise<Definition | null>, listeners: new Set() }
@@ -176,19 +195,15 @@ export function createLookup(deps: LookupDeps) {
         made,
       ).then((d) => {
         // An answer made while any Datamuse request of this lookup failed, the base form's included, is shown but not kept.
-        if (d && !made.thin) void cacheSet(word, d)
+        // A renewal without Free Dictionary's answer would be thinner than what is kept.
+        if (d && !made.thin && (!old || d.synonyms)) void cacheSet(word, d)
         return d
       })
       running.set(word, r)
       void r.promise.finally(() => running.delete(word))
       run = r
     }
-    // A caller that joins a lookup already under way still gets the answer so far.
-    if (onUpdate) {
-      run.listeners.add(onUpdate)
-      if (run.latest) onUpdate(run.latest)
-    }
-    return run.promise
+    return run
   }
 
   /** Warms the Datamuse answer only; it never takes one of Free Dictionary's one-a-second slots ahead of an open. */

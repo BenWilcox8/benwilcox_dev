@@ -1,10 +1,11 @@
 import './words.css'
 import { openDbOrMemory } from './db'
 import { createLookup, type Definition } from './dictionary'
+import { createExtras, mergeSynonyms } from './extras'
 import { createAuth, createRemote } from './firebase'
 import { createHistory, type History } from './history'
 import { createList } from './list'
-import { renderDefinition } from './render'
+import { renderDefinition, renderExtras } from './render'
 import { mergeSuggestions } from './suggest'
 import type { Out } from './suggest.worker'
 import { createSync } from './sync'
@@ -40,6 +41,10 @@ async function start() {
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   })
   const lookup = dictionary.lookup
+  const extras = createExtras({
+    fetch: (...a) => fetch(...a),
+    cache: { get: async (k) => (await getDb()).getMeta(k), set: async (k, v) => (await getDb()).setMeta(k, v) },
+  })
 
   const worker = new Worker(new URL('./suggest.worker.ts', import.meta.url), { type: 'module' })
   let ready = false
@@ -125,12 +130,64 @@ async function start() {
   const store = new Promise<{ hist: History; sync: ReturnType<typeof createSync> }>((r) => (setReady = r))
   // The definition view: grows from the page with a view transition where Safari has one, else a short transform and fade.
   let current = ''
-  let pushed = false
-  const present = (fn: () => void) => {
-    if (document.startViewTransition) void document.startViewTransition(fn)
-    else {
-      fn()
-      defEl.classList.add('enter')
+  let closing = false
+  /** Definitions stacked above the page the reader came from: a synonym adds one. */
+  const depth = () => (window.history.state as { depth?: number } | null)?.depth ?? 0
+  /** Resolves once the view has finished arriving. */
+  const present = (fn: () => void): Promise<unknown> => {
+    if (document.startViewTransition) return document.startViewTransition(fn).finished.catch(() => undefined)
+    fn()
+    defEl.classList.add('enter')
+    return Promise.resolve()
+  }
+  // Nothing below the definition is asked for until it is on screen.
+  function addExtras(word: string, box: HTMLElement) {
+    const data = { synonyms: [] as string[], usage: [] as number[] }
+    let free: string[] = []
+    let related: string[] = []
+    let base = word
+    const paint = () => {
+      data.synonyms = mergeSynonyms([word, base], data.synonyms, free, related)
+      renderExtras(box, word, data)
+    }
+    let onScreen = false
+    let waiting = false
+    let asked = ''
+    // A late answer can name the base form of an inflected word; its synonyms then replace the ones shown.
+    const askSynonyms = () => {
+      if (asked === base) return
+      const of = (asked = base)
+      void extras.synonyms(of).then((s) => {
+        if (of !== base) return
+        related = s ?? []
+        paint()
+      })
+    }
+    return (def: Definition, shown: Promise<unknown>) => {
+      free = def.synonyms ?? []
+      if (def.baseOf && def.baseOf !== base) {
+        base = def.baseOf
+        data.synonyms = []
+        related = []
+      }
+      if (onScreen) {
+        paint()
+        return askSynonyms()
+      }
+      if (waiting) return
+      waiting = true
+      void shown
+        .then(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))))
+        .then(() => {
+          if (current !== word) return
+          onScreen = true
+          paint()
+          askSynonyms()
+          void extras.usage(word).then((u) => {
+            data.usage = u ?? []
+            paint()
+          })
+        })
     }
   }
   function openWord(raw: string, fromUrl = false) {
@@ -143,16 +200,21 @@ async function start() {
     }
     // A view transition runs its callback a frame or more later, so it draws the newest answer, not the empty view.
     let latest: Definition | null | undefined
-    present(() => {
+    const box = document.createElement('div')
+    const load = addExtras(word, box)
+    const shown = present(() => {
       defEl.hidden = false
       defEl.scrollTop = 0
-      if (current === word) renderDefinition(defEl, word, latest)
+      if (current === word) renderDefinition(defEl, word, latest, box)
     })
     const paint = (d: Definition | null | undefined) => {
       if (current !== word) return
       latest = d
-      renderDefinition(defEl, word, d)
-      if (d) performance.measure('open-to-definition', 'open-start')
+      renderDefinition(defEl, word, d, box)
+      if (d) {
+        performance.measure('open-to-definition', 'open-start')
+        load(d, shown)
+      }
     }
     void lookup(word, paint).then((d) => {
       paint(d)
@@ -168,8 +230,7 @@ async function start() {
     })
   }
   const history_push = (word: string) => {
-    window.history.pushState({ w: word }, '', `?w=${encodeURIComponent(word)}`)
-    pushed = true
+    window.history.pushState({ w: word, depth: depth() + 1 }, '', `?w=${encodeURIComponent(word)}`)
   }
   const hide = () => {
     current = ''
@@ -180,24 +241,37 @@ async function start() {
     histEl.hidden = false
     refreshList()
   }
+  // Close leaves every stacked definition at once; the back gesture steps through them one by one.
   function closeView() {
-    if (pushed) {
-      pushed = false
-      window.history.back()
+    // go() lands a moment later, and a second tap must not travel back again.
+    if (closing) return
+    const stacked = depth()
+    if (stacked) {
+      closing = true
+      window.history.go(-stacked)
     } else {
       hide()
       window.history.replaceState(null, '', location.pathname)
     }
   }
+  const synonymAt = (ev: Event) => (ev.target as HTMLElement).closest<HTMLElement>('[data-syn]')?.dataset.syn
+  defEl.addEventListener('pointerdown', (ev) => {
+    const w = synonymAt(ev)
+    if (w) void dictionary.prefetch(w)
+  })
   defEl.addEventListener('click', (ev) => {
-    if ((ev.target as HTMLElement).closest('.close')) closeView()
+    const w = synonymAt(ev)
+    if (w) openWord(w)
+    else if ((ev.target as HTMLElement).closest('.close')) closeView()
   })
   document.addEventListener('keydown', (ev) => {
     if (ev.key === 'Escape' && !defEl.hidden) closeView()
   })
   window.addEventListener('popstate', () => {
-    pushed = false
-    const w = new URLSearchParams(location.search).get('w')
+    const w = closing ? null : new URLSearchParams(location.search).get('w')
+    // A page first opened on a word has that word under its synonyms; closing still ends on the list.
+    if (closing) window.history.replaceState(null, '', location.pathname)
+    closing = false
     if (w) openWord(w, true)
     else hide()
   })
