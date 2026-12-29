@@ -1,0 +1,7 @@
+{
+  "redirects": [
+    { "source": "/words", "has": [{ "type": "host", "value": { "eq": "benwilcox.dev" } }], "destination": "https://www.benwilcox.dev/words/", "statusCode": 308 },
+    { "source": "/words", "destination": "/words/", "statusCode": 308 },
+    { "source": "/(.*)", "has": [{ "type": "host", "value": { "eq": "benwilcox.dev" } }], "destination": "https://www.benwilcox.dev/$1", "statusCode": 307 }
+  ]
+}

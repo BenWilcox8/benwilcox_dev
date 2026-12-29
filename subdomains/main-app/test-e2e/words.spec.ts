@@ -72,8 +72,8 @@ test('first tap at typing pace shows the definition while Free Dictionary is slo
   await expect.poll(() => freeRequests).toBe(1)
 })
 
-// Source: the captain's address is benwilcox.dev/words. Whether the host serves this page at the bare path or at /words/ is the host's choice
-// (checked after the project is resumed); if it serves the page at /words, the page must move itself to /words/ so its scope and service worker apply.
+// Source: the typed address is benwilcox.dev/words. The host redirects it (vercel.json), but a server that does not read that file
+// can serve the page at /words, and there the page must move itself to /words/ so its scope and service worker apply.
 test('the page served at the bare path /words moves itself to /words/', async ({ page }) => {
   const html = readFileSync('dist/words/index.html', 'utf8')
   await page.route(/\/words(\?.*)?$/, (route) => route.fulfill({ contentType: 'text/html', body: html }))
