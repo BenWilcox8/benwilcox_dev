@@ -399,13 +399,20 @@ test('a double tap on close after a synonym ends on the list, still on the page'
   await open(page, 'obsequious')
   await page.locator('#def [data-syn="servile"]').click()
   await expect(page.locator('#def h1')).toHaveText('servile')
-  await page.locator('#def .close').evaluate((b: HTMLElement) => {
+  // WebKit folds two journeys made in one go into one, so what the page asked for is counted.
+  const journeys = await page.locator('#def .close').evaluate((b: HTMLElement) => {
+    const asked: (number | undefined)[] = []
+    const go = history.go.bind(history)
+    history.go = (delta) => {
+      asked.push(delta)
+      go(delta)
+    }
     b.click()
     b.click()
+    return asked
   })
+  expect(journeys).toEqual([-2])
   await expect(page.locator('#def')).toBeHidden()
-  // A second journey back would have left the page a moment after the first landed.
-  await page.waitForTimeout(500)
   await expect(page).toHaveURL(/\/words\/$/)
   await expect(page.locator('#hist .row').first()).toBeVisible()
 })
