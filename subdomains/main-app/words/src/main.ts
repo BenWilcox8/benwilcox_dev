@@ -141,8 +141,7 @@ async function start() {
     return Promise.resolve()
   }
   // Nothing below the definition is asked for until it is on screen.
-  function addExtras(word: string, shown: Promise<unknown>) {
-    const box = document.createElement('div')
+  function addExtras(word: string, box: HTMLElement) {
     const data = { synonyms: [] as string[], usage: [] as number[] }
     let free: string[] = []
     let related: string[] = []
@@ -151,30 +150,45 @@ async function start() {
       data.synonyms = mergeSynonyms([word, base], data.synonyms, free, related)
       renderExtras(box, word, data)
     }
-    let asked = false
     let onScreen = false
-    const load = (def: Definition) => {
+    let waiting = false
+    let asked = ''
+    // A late answer can name the base form of an inflected word; its synonyms then replace the ones shown.
+    const askSynonyms = () => {
+      if (asked === base) return
+      const of = (asked = base)
+      void extras.synonyms(of).then((s) => {
+        if (of !== base) return
+        related = s ?? []
+        paint()
+      })
+    }
+    return (def: Definition, shown: Promise<unknown>) => {
       free = def.synonyms ?? []
-      if (def.baseOf) base = def.baseOf
-      if (asked) return onScreen ? paint() : undefined
-      asked = true
+      if (def.baseOf && def.baseOf !== base) {
+        base = def.baseOf
+        data.synonyms = []
+        related = []
+      }
+      if (onScreen) {
+        paint()
+        return askSynonyms()
+      }
+      if (waiting) return
+      waiting = true
       void shown
         .then(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))))
         .then(() => {
           if (current !== word) return
           onScreen = true
           paint()
-          void extras.synonyms(base).then((s) => {
-            related = s ?? []
-            paint()
-          })
+          askSynonyms()
           void extras.usage(word).then((u) => {
             data.usage = u ?? []
             paint()
           })
         })
     }
-    return { box, load }
   }
   function openWord(raw: string, fromUrl = false) {
     const word = raw.trim().toLowerCase()
@@ -186,19 +200,20 @@ async function start() {
     }
     // A view transition runs its callback a frame or more later, so it draws the newest answer, not the empty view.
     let latest: Definition | null | undefined
+    const box = document.createElement('div')
+    const load = addExtras(word, box)
     const shown = present(() => {
       defEl.hidden = false
       defEl.scrollTop = 0
-      if (current === word) renderDefinition(defEl, word, latest, below.box)
+      if (current === word) renderDefinition(defEl, word, latest, box)
     })
-    const below = addExtras(word, shown)
     const paint = (d: Definition | null | undefined) => {
       if (current !== word) return
       latest = d
-      renderDefinition(defEl, word, d, below.box)
+      renderDefinition(defEl, word, d, box)
       if (d) {
         performance.measure('open-to-definition', 'open-start')
-        below.load(d)
+        load(d, shown)
       }
     }
     void lookup(word, paint).then((d) => {

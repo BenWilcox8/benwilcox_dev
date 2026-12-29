@@ -7,7 +7,7 @@ export type ExtrasDeps = {
   cache: { get(key: string): Promise<unknown>; set(key: string, value: unknown): Promise<void> }
 }
 
-/** Keeps what is already in `shown` where it is, so a late source never moves a word from under a finger. */
+/** Earlier lists keep their order, so a late source never moves a word from under a finger. Words in `not` are left out. */
 export function mergeSynonyms(not: string[], ...lists: string[][]): string[] {
   const seen = new Set(not.map((w) => w.toLowerCase()))
   const out: string[] = []

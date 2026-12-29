@@ -67,4 +67,27 @@ describe('renderExtras', () => {
     expect(kids.indexOf(box)).toBeGreaterThan(kids.indexOf(root.querySelector('ol')!))
     expect(root.querySelectorAll('.credit')).toHaveLength(1)
   })
+
+  // Source: review finding - a tap under way when another answer lands must still find its button.
+  test('a later arrival keeps the synonym buttons already shown', () => {
+    const el = document.createElement('div')
+    renderExtras(el, 'obsequious', { synonyms: ['fawning'], usage: [] })
+    const first = el.querySelector('button')
+    renderExtras(el, 'obsequious', { synonyms: ['fawning', 'servile'], usage: [1, 3, 2] })
+    expect(el.querySelector('button')).toBe(first)
+    expect([...el.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['fawning', 'servile'])
+  })
+
+  test('a repaint of the definition leaves them in the page', () => {
+    const root = document.body.appendChild(document.createElement('div'))
+    const box = document.createElement('div')
+    const def = { word: 'x', senses: [{ pos: 'noun', text: 'A thing.' }] }
+    renderDefinition(root, 'x', def, box)
+    const seen = new MutationObserver(() => undefined)
+    seen.observe(root, { childList: true })
+    renderDefinition(root, 'x', def, box)
+    expect(seen.takeRecords().flatMap((r) => [...r.removedNodes])).not.toContain(box)
+    expect(root.querySelectorAll('h1')).toHaveLength(1)
+    root.remove()
+  })
 })

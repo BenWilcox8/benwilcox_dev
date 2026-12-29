@@ -297,6 +297,7 @@ test('synonyms and usage sit below the definition; a synonym opens its own, back
   // Eight from Free Dictionary and six from Datamuse, three of them the same.
   await expect(page.locator('#def .syns button')).toHaveCount(11)
   await expect(page.locator('#def svg path')).toBeVisible()
+  await expect(page.locator('#def h2').first()).toHaveCSS('text-transform', 'none')
   const sense = (await page.locator('#def li').last().boundingBox())!
   expect((await page.locator('#def .extras').boundingBox())!.y).toBeGreaterThan(sense.y + sense.height)
 
@@ -361,4 +362,50 @@ test('a failing relay and synonym source leave the definition alone, with no emp
   await expect(page.locator('#def h2')).toHaveCount(0)
   await expect(page.locator('#def .extras > *')).toHaveCount(0)
   await expect(page.locator('#def .credit')).toBeVisible()
+})
+
+// Source: approved plan - "through the View Transitions API (Safari 18 and later), else a 200 ms transform".
+test('a word opens and closes where there are no view transitions', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(Document.prototype, 'startViewTransition', { value: undefined })
+  })
+  await ready(page)
+  await open(page, 'verst')
+  await expect(page.locator('#def')).toContainText('Russian')
+  await page.locator('#def .close').click()
+  await expect(page.locator('#def')).toBeHidden()
+})
+
+// Source: review finding - an inflected verb shows its base form's senses, so its first open asks for the base form's synonyms too.
+test('the first open of an inflected verb asks for synonyms of its base form', async ({ page }) => {
+  const asked: (string | null)[] = []
+  await page.route('https://api.datamuse.com/words?*', (route) => {
+    const q = new URL(route.request().url()).searchParams
+    if (q.has('rel_syn')) asked.push(q.get('rel_syn'))
+    else if (q.get('sp') !== 'scrutinise') return route.fallback()
+    return route.fulfill({ contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: fx(q.has('rel_syn') ? 'dm-syn-scrutinise' : 'dm-scrutinise') })
+  })
+  await page.route('https://api.dictionaryapi.dev/api/v2/entries/en/scrutinise', (route) => route.fulfill({ contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: fx('fd-scrutinise') }))
+  await ready(page)
+  await open(page, 'scrutinised')
+  await expect(page.locator('#def .meta')).toHaveText('form of scrutinise')
+  await expect.poll(() => asked).toContain('scrutinise')
+})
+
+// Source: review finding - close travels back through history, and a second tap before it lands must not travel again.
+test('a double tap on close after a synonym ends on the list, still on the page', async ({ page }) => {
+  await stubExtras(page)
+  await ready(page)
+  await open(page, 'obsequious')
+  await page.locator('#def [data-syn="servile"]').click()
+  await expect(page.locator('#def h1')).toHaveText('servile')
+  await page.locator('#def .close').evaluate((b: HTMLElement) => {
+    b.click()
+    b.click()
+  })
+  await expect(page.locator('#def')).toBeHidden()
+  // A second journey back would have left the page a moment after the first landed.
+  await page.waitForTimeout(500)
+  await expect(page).toHaveURL(/\/words\/$/)
+  await expect(page.locator('#hist .row').first()).toBeVisible()
 })

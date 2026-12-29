@@ -278,11 +278,35 @@ describe('lookup', () => {
   })
 
   test('renewing never replaces a cached definition with a thinner one', async () => {
-    const h = harness({ 'sp=obsequious': fx('dm-obsequious') })
     const old: Definition = { word: 'obsequious', pron: '/x/', senses: [{ pos: 'adjective', text: 'Old.' }] }
-    h.store.set('obsequious', old)
+    let kept: Definition = old
+    const lookup = createLookup({
+      // Free Dictionary refuses, as it does to bursts.
+      fetch: ((url: string) => Promise.resolve(url.includes('datamuse') ? { ok: true, status: 200, json: () => Promise.resolve(fx('dm-obsequious')) } : { ok: false, status: 429, json: () => Promise.resolve({}) })) as unknown as typeof fetch,
+      cache: { get: () => Promise.resolve(kept), set: (_, d) => ((kept = d), Promise.resolve()) },
+      now: () => 0,
+      sleep: () => Promise.resolve(),
+    })
+    await lookup.lookup('obsequious')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(kept).toBe(old)
+  })
+
+  // Source: review finding - a word Free Dictionary does not hold is an answer, so reopening it touches no network.
+  test('a word Free Dictionary answers 404 is kept with no synonyms and not asked again', async () => {
+    const h = harness({ 'sp=obsequious': fx('dm-obsequious') })
+    await h.lookup('obsequious')
+    expect(h.store.get('obsequious')?.synonyms).toEqual([])
     await h.lookup('obsequious')
     await new Promise((r) => setTimeout(r, 0))
-    expect(h.store.get('obsequious')).toBe(old)
+    expect(h.calls).toHaveLength(2)
+  })
+
+  test('answers shown for an inflected word name its base form from the first one', async () => {
+    const h = harness({ 'sp=scrutinised': fx('dm-scrutinised'), 'sp=scrutinise&': fx('dm-scrutinise'), 'entries/en/scrutinise': fx('fd-scrutinise') })
+    const seen: Definition[] = []
+    await h.lookup('scrutinised', (d) => seen.push(d))
+    expect(seen.length).toBeGreaterThan(0)
+    expect(seen.map((d) => [d.word, d.baseOf])).toEqual(seen.map(() => ['scrutinised', 'scrutinise']))
   })
 })
