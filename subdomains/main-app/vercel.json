@@ -1,0 +1,3 @@
+{
+  "redirects": [{ "source": "/words", "destination": "/words/", "statusCode": 308 }]
+}
