@@ -83,6 +83,7 @@ test('the page served at the bare path /words moves itself to /words/', async ({
 })
 
 
+// Source: the ask for the page - five suggestions to tap, a full-page definition, and a history with swipe left to delete.
 test('type, tap, read, return, see it in history, swipe it away, undo', async ({ page }) => {
   await ready(page)
   await page.locator('#q').pressSequentially('obseq')
@@ -128,6 +129,7 @@ test('a tap opens the definition while IndexedDB is still hanging open', async (
   await expect(page.locator('#def')).toContainText('Excessively eager and attentive to please')
 })
 
+// Source: the ask for the page - swipe left deletes while the same history scrolls.
 test('a short or vertical drag does not delete', async ({ page }) => {
   await ready(page)
   await page.locator('#q').fill('verst')
@@ -148,6 +150,7 @@ test('a short or vertical drag does not delete', async ({ page }) => {
   await expect(page.locator('#hist .row')).toHaveCount(1)
 })
 
+// Source: the plan's speed budget - a cached definition in under 100 ms.
 test('a cached definition is on screen in under 100 ms', async ({ page }) => {
   await ready(page)
   await page.locator('#q').fill('kopeck')
@@ -164,6 +167,7 @@ test('a cached definition is on screen in under 100 ms', async ({ page }) => {
   expect(ms).toBeLessThan(100)
 })
 
+// Source: the plan's speed budget - suggestions in under 16 ms a key.
 test('suggestions come from the worker in under 16 ms a key', async ({ page }) => {
   await ready(page)
   for (const q of ['s', 'st', 'str', 'obsequeous', 'magnanimty']) {
@@ -185,7 +189,7 @@ function serveDist(port: number): Promise<Server> {
     if (path.endsWith('/')) path += 'index.html'
     try {
       const body = readFileSync(join('dist', path))
-      res.writeHead(200, { 'content-type': TYPES[extname(path)] ?? 'text/javascript', 'service-worker-allowed': '/words/' }).end(body)
+      res.writeHead(200, { 'content-type': TYPES[extname(path)] ?? 'text/javascript', 'cache-control': 'public, max-age=0, must-revalidate' }).end(body)
     } catch {
       res.writeHead(404).end()
     }
@@ -195,31 +199,37 @@ function serveDist(port: number): Promise<Server> {
 
 // An active service worker takes the page's requests out of Playwright's routing, so only this journey lets one run.
 test.describe('with the service worker', () => {
-  test.use({ serviceWorkers: 'allow' })
-  test('repeat open works offline from the service worker cache', async ({ page }) => {
-  const server = await serveDist(4392)
-  try {
-    await stubDictionaries(page)
-    await page.goto('http://localhost:4392/words/')
-    await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined))
-    await page.locator('#q').pressSequentially('o')
-    await expect(page.locator('#sugg li').first()).toBeVisible()
-    await page.reload()
-    await page.waitForFunction(() => navigator.serviceWorker.controller !== null)
-    await page.waitForTimeout(500)
-  } finally {
-    await new Promise((ok) => server.close(ok))
-  }
-  const t = Date.now()
-  await page.goto('http://localhost:4392/words/?w=obsequious')
-  await expect(page.locator('#q')).toBeVisible()
-  console.log(`offline reload ${Date.now() - t} ms`)
-  await page.locator('#def .close').click()
-  await page.locator('#q').pressSequentially('obseq')
-  await expect(page.locator('#sugg li')).toHaveCount(5)
+  // Every other host is a closed port, so a dictionary's answer cannot stand in for a word list that is missing.
+  test.use({ serviceWorkers: 'allow', proxy: { server: 'http://127.0.0.1:9', bypass: 'localhost' } })
+
+  // Source: bug report - the live page opened offline, but typing obseq showed no suggestions.
+  test('after two online opens the page works offline, suggestions included', async ({ page }) => {
+    const server = await serveDist(4392)
+    try {
+      await page.goto('http://localhost:4392/words/')
+      await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined))
+      await page.reload()
+      // The worker script is stored before the page that needs it, so these two mean that all files are there.
+      await expect
+        .poll(() => page.evaluate(async () => [await caches.match('/words/'), await caches.match('/words/wordlist.txt')].map(Boolean)), {
+          message: 'the page and the word list are in the service worker cache',
+        })
+        .toEqual([true, true])
+    } finally {
+      await new Promise((ok) => server.close(ok))
+    }
+    const t = Date.now()
+    await page.goto('http://localhost:4392/words/?w=obsequious')
+    await expect(page.locator('#q')).toBeVisible()
+    console.log(`offline reload ${Date.now() - t} ms`)
+    await page.locator('#def .close').click()
+    await page.locator('#q').pressSequentially('obseq')
+    await expect(page.locator('#sugg li')).toHaveCount(5)
+    await expect(page.locator('#sugg li').first()).toHaveText('obsequious')
   })
 })
 
+// Source: the ask for the page - a history that scrolls without end and stays fast.
 test('2,000 entries: only rows near the screen exist, and scrolling keeps loading', async ({ page }) => {
   await ready(page)
   await page.evaluate(

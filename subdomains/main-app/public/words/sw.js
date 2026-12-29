@@ -4,7 +4,7 @@
 // over the next time the app is opened. Dictionary requests are not cached
 // here: the page keeps those itself.
 const CACHE = 'words-v1'
-const ASSET = /\/assets\/[A-Za-z0-9._-]+\.(?:js|css)/g
+const ASSET = /\/(?:assets|words\/workers)\/[A-Za-z0-9._-]+\.(?:js|css)/g
 
 self.addEventListener('install', () => self.skipWaiting())
 self.addEventListener('activate', (e) => e.waitUntil(
