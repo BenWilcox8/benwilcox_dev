@@ -20,7 +20,8 @@ The earlier timeline portfolio (`src/components/`, `src/content/profile.ts`, `sr
 
 A second Vite page (`words/index.html`) in plain TypeScript: a dark, mobile-first dictionary for the iPhone home screen.
 Source is in `words/src`; static files (manifest, service worker `sw.js`, icons, Figtree font, `wordlist.txt`) are in `public/words`.
-The host redirects `/words` to `/words/` (`vercel.json`), so the typed address does not load the page twice.
+`vercel.json` redirects `/words` to `/words/`, and the typed `benwilcox.dev/words` straight to `www.benwilcox.dev/words/`.
+Its `benwilcox.dev` rules run only while the Vercel project serves that domain: a domain redirect in the project settings answers first.
 
 - Suggestions run in a Web Worker over `public/words/wordlist.txt` (rebuild with `node scripts/build-wordlist.mjs`; licenses in `public/words/LICENSES.txt`). Datamuse fills in while the list loads.
 - Definitions come from Datamuse and Free Dictionary together, are cached in IndexedDB and prefetched.
